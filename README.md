@@ -1,6 +1,6 @@
 # Cerberus
 
-A private AI assistant that runs entirely on your own Windows PC: chat, agent mode with tools, document Q&A, MCP tool servers, saved bot agents, background tasks and scheduled bots. No accounts, no API keys, no cloud. After setup it works offline.
+A private AI assistant that runs entirely on your own Windows PC: chat, agent mode with tools, document Q&A, file and image input, MCP tool servers, saved bot agents, background tasks and scheduled bots. No accounts, no API keys, no cloud. After setup it works offline.
 
 Built on [Ollama](https://ollama.com) with a small dependency-free Node.js server and a single-page web UI.
 
@@ -20,7 +20,8 @@ Needs: Windows with winget (built into current Windows 11/10), about 10 GB free 
 | Feature | How |
 |---|---|
 | Chat | Streaming chat with any installed Ollama model; history stays in your browser |
-| Documents | Settings, Add files, then tick **Docs** to ask questions about them (local embeddings) |
+| Documents | Settings, Add files (PDF, Word, text, code), then tick **Docs** to ask questions about them (local embeddings) |
+| Attachments and vision | Paperclip, drag and drop or paste: PDFs, Word and text are read into the chat; images go to a local vision model (one-click install in Settings, Vision). Bots can look at images with a `describe_image` tool |
 | Agent mode | The model can list/read/search/write/edit files and run commands in a workspace folder; risky tools ask Allow/Deny each time |
 | Cloud models (optional) | Add Anthropic or any OpenAI-compatible provider with your own key for harder tasks. Off by default; you get a warning before anything leaves your PC |
 | MCP | Settings, MCP tool servers: plug in existing MCP servers; their tools always ask unless you list them in `autoApprove` |

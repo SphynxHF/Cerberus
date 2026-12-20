@@ -88,6 +88,8 @@ function createCloud({ file }) {
       return m;
     });
   }
+  // Images arrive Ollama-style (m.images = base64 strings); detect the type from the first bytes.
+  const imgMime = (b64) => (b64.startsWith("iVBOR") ? "image/png" : b64.startsWith("R0lGOD") ? "image/gif" : b64.startsWith("UklGR") ? "image/webp" : b64.startsWith("Qk") ? "image/bmp" : "image/jpeg");
   const argsOf = (c) => (c.function.arguments && typeof c.function.arguments === "object" ? c.function.arguments : {});
 
   // ---- Anthropic ----
@@ -105,6 +107,8 @@ function createCloud({ file }) {
         if (m.content) blocks.push({ type: "text", text: m.content });
         (m.tool_calls || []).forEach((c, i) => blocks.push({ type: "tool_use", id: m._ids[i], name: c.function.name, input: argsOf(c) }));
         if (blocks.length) out.push({ role: "assistant", content: blocks });
+      } else if (m.images && m.images.length) {
+        out.push({ role: "user", content: m.images.map((b) => ({ type: "image", source: { type: "base64", media_type: imgMime(b), data: b } })).concat([{ type: "text", text: String(m.content || "") || "(see image)" }]) });
       } else out.push({ role: "user", content: String(m.content || "") });
     }
     const o = body.options || {};
@@ -146,6 +150,8 @@ function createCloud({ file }) {
         const o = { role: "assistant", content: m.content || null };
         if (m.tool_calls && m.tool_calls.length) o.tool_calls = m.tool_calls.map((c, i) => ({ id: m._ids[i], type: "function", function: { name: c.function.name, arguments: JSON.stringify(argsOf(c)) } }));
         out.push(o);
+      } else if (m.images && m.images.length && m.role === "user") {
+        out.push({ role: "user", content: [{ type: "text", text: String(m.content || "") || "(see image)" }].concat(m.images.map((b) => ({ type: "image_url", image_url: { url: "data:" + imgMime(b) + ";base64," + b } }))) });
       } else out.push({ role: m.role, content: String(m.content || "") });
     }
     const o = body.options || {};

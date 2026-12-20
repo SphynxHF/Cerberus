@@ -4,6 +4,7 @@
 //   node tests/eval.js --model qwen3:14b --only create,edit
 const { spawn } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path");
+const { pdf, docx } = require("./fixtures");
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf("--" + n); return i >= 0 ? args[i + 1] : d; };
@@ -20,6 +21,8 @@ const TASKS = [
   { id: "create", goal: "Create a file named hello.txt containing exactly: Hello from Cerberus", setup: () => {}, check: () => (read("hello.txt") || "").trim() === "Hello from Cerberus" },
   { id: "edit", goal: "In config.ini change the mode from slow to fast. Leave everything else unchanged.", setup: () => w("config.ini", "mode=slow\nlevel=3\n"), check: () => { const c = read("config.ini") || ""; return /mode=fast/.test(c) && /level=3/.test(c); } },
   { id: "search", goal: "Which file in the workspace contains the word ZEBRA? Reply with the file name.", setup: () => { for (let i = 1; i <= 4; i++) w(`x${i}.txt`, i === 3 ? "stripes: ZEBRA" : "nothing here " + i); }, check: (r) => /x3\.txt/.test(r.result) },
+  { id: "pdf", goal: "What is the vault code in docs/memo.pdf? Reply with the code.", setup: () => w("docs/memo.pdf", pdf(["BT /F1 12 Tf 72 700 Td (Internal memo. The vault code is TANGERINE-77. Keep it secret.) Tj ET"])), check: (r) => /TANGERINE-77/.test(r.result) },
+  { id: "docx", goal: "Read docs/plan.docx and tell me which city the team is moving to.", setup: () => w("docs/plan.docx", docx(["Quarterly plan", "The team is relocating to Rotterdam in March."])), check: (r) => /Rotterdam/i.test(r.result) },
   { id: "multi", goal: "Read people.txt, then write summary.txt that lists both names and the total of their ages.", setup: () => w("people.txt", "Alice: 31\nBob: 27\n"), check: () => { const s = read("summary.txt") || ""; return /Alice/.test(s) && /Bob/.test(s) && /58/.test(s); } },
 ];
 

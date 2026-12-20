@@ -26,9 +26,20 @@ WHAT YOU CAN DO
 ---------------
 Chat      Streaming chat with any model you have installed. History is saved
           in your browser. Settings has system prompt, temperature, context.
-Docs      Settings -> "Add files..." (text, markdown, code, json, csv).
-          Tick "Docs" in the top bar and ask questions about them. Answers
-          show which files they came from. PDFs/Word: convert to .txt/.md.
+Docs      Settings -> "Add files..." (PDF, Word .docx, text, markdown, code,
+          json, csv). Tick "Docs" in the top bar and ask questions about
+          them. Answers show which files they came from. Scanned PDFs
+          (pictures of pages) have no text; attach their pages as images.
+ATTACH    The paperclip next to the message box (or drag and drop, or paste
+          a screenshot) adds files to one message. PDFs, Word and text
+          files are read and sent along with your question. Images go to a
+          vision model.
+VISION    Images need a model that can see. If your chat model cannot,
+          Cerberus answers that message with an installed vision model.
+          Settings -> Vision installs one with a click (gemma3:4b is about
+          3.3 GB; qwen2.5vl:7b is about 6 GB and reads text better). In
+          Agent mode, bots look at images with the describe_image tool.
+          Uploaded files are saved in the workspace (docs/ and uploads/).
 Agent     Tick "Agent mode" and the model can use tools inside the workspace
           folder: list/read/search files, write/edit files, run commands.
           Writes, edits and commands ask for your approval every time.

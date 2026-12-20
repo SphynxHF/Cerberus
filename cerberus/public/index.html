@@ -125,6 +125,20 @@
   #empty { text-align:center; color:var(--dim); margin-top:18vh; }
   form { max-width:860px; width:100%; margin:0 auto; padding:12px 20px 20px; display:flex; gap:10px; align-items:flex-end; }
   #input { flex:1; resize:none; padding:10px 12px; max-height:200px; min-height:44px; }
+  form { flex-wrap:wrap; } form.drag { outline:2px dashed var(--accent); outline-offset:-6px; border-radius:12px; }
+  #attachBtn { height:44px; padding:0 12px; font-size:18px; }
+  #attachBar { flex-basis:100%; display:none; gap:8px; flex-wrap:wrap; align-items:center; }
+  #attachBar.on { display:flex; }
+  .achip { display:flex; align-items:center; gap:8px; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:4px 8px; font-size:12.5px; max-width:260px; }
+  .achip img { height:38px; width:38px; object-fit:cover; border-radius:6px; }
+  .achip .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .achip .s { color:var(--dim); font-size:11.5px; } .achip.err { border-color:var(--bad); } .achip.err .s { color:var(--bad); }
+  .achip .x { cursor:pointer; color:var(--dim); } .achip .x:hover { color:var(--accent2); }
+  #attachHint { flex-basis:100%; font-size:12px; color:var(--warn); }
+  .atts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; } .atts img { max-height:150px; max-width:260px; border-radius:8px; border:1px solid var(--line); }
+  .fchip { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:3px 8px; font-size:12.5px; color:var(--dim); }
+  #visionBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  #visionBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; } #visionBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  #visionBox .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } #visionInfo { font-size:12.5px; color:var(--dim); }
   @media (max-width:760px){ aside{display:none;} }
   ::selection { background:#7a1522; color:#fff; }
   ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-track { background:transparent; }
@@ -183,7 +197,7 @@
     <label>Max tokens (0 = no limit)<input id="maxtok" type="number" min="0" value="0"></label>
     <label>Max agent steps<input id="steps" type="number" min="1" max="50" value="12"></label>
     <label>Auto-approve file writes &amp; commands (never MCP tools)<span><input id="auto" type="checkbox"> <span style="color:var(--warn)">dangerous</span></span></label>
-    <label>Documents (text/markdown/code)
+    <label>Documents (PDF, Word, text, code)
       <span style="display:flex;gap:6px;align-items:center">
         <button id="addDocs" type="button">Add files…</button>
         <button id="indexDocs" type="button">Index docs</button>
@@ -192,6 +206,11 @@
       <span id="docInfo">not indexed</span>
     </label>
     <label>Passages per question<input id="topk" type="number" min="1" max="10" value="5"></label>
+    <div id="visionBox">
+      <h3>Vision (image input) <small>lets chats and bots read photos, screenshots and scanned pages. Runs on this PC</small></h3>
+      <div id="visionInfo"></div>
+      <div class="bar" id="visionBar"></div>
+    </div>
     <div id="cloudBox">
       <h3>Cloud models (optional) <small>off by default. A cloud model is smarter, but everything you send it (messages, document excerpts, tool results) goes to that company</small></h3>
       <div id="cloudList"></div>
@@ -232,6 +251,9 @@
   </div>
   <div id="log"></div>
   <form id="form">
+    <div id="attachBar"></div><div id="attachHint"></div>
+    <button id="attachBtn" type="button" title="Attach images, PDFs, Word or text files (you can also drag and drop, or paste an image)">📎</button>
+    <input id="attachFiles" type="file" multiple hidden accept="image/*,.pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,.ini,.yml,.yaml,.toml,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.c,.h,.cpp,.hpp,.cs,.sql,.sh,.ps1,.bat">
     <textarea id="input" rows="1" placeholder="Message… (Enter to send, Shift+Enter for newline)"></textarea>
     <button id="send" class="primary" type="submit">Send</button>
   </form>
@@ -265,7 +287,15 @@ function newChat() {
   chats.unshift(c); cur = c.id; save(); render();
 }
 const active = () => chats.find((c) => c.id === cur);
-function save() { store.set("chats", chats); store.set("cur", cur); store.set("settings", settings); }
+function trimImages() { // out of browser storage: keep thumbnails only for the 3 newest image messages
+  const all = []; chats.forEach((c) => c.messages.forEach((m) => { if (liveImgs(m).length) all.push(m); }));
+  all.slice(0, -3).forEach((m) => m.images.forEach((x) => { delete x.dataUrl; }));
+}
+function save() {
+  store.set("cur", cur); store.set("settings", settings);
+  for (let i = 0; i < 3; i++) { try { store.set("chats", chats); return; } catch { trimImages(); } }
+}
+const liveImgs = (m) => (m.images || []).filter((x) => x.dataUrl);
 
 function renderChats() {
   $("chats").innerHTML = "";
@@ -296,7 +326,18 @@ function msgEl(m) {
 }
 function fillMsg(d, m) {
   const b = d.querySelector(".body");
-  if (m.role === "user") b.textContent = m.content;
+  if (m.role === "user") {
+    b.textContent = m.content;
+    if ((m.images && m.images.length) || (m.files && m.files.length)) {
+      const w = document.createElement("div"); w.className = "atts";
+      for (const x of m.images || []) {
+        if (x.dataUrl) { const i = new Image(); i.src = x.dataUrl; i.title = x.name || ""; w.appendChild(i); }
+        else { const s = document.createElement("span"); s.className = "fchip"; s.textContent = "🖼 " + (x.name || "image") + " (preview not kept)"; w.appendChild(s); }
+      }
+      for (const x of m.files || []) { const s = document.createElement("span"); s.className = "fchip"; s.textContent = "📄 " + x.name + (x.pages ? " · " + x.pages + " pages" : "") + (x.chars ? " · " + x.chars + " chars" : ""); w.appendChild(s); }
+      b.appendChild(w);
+    }
+  }
   else if (m.role === "tool") {
     const st = m.status === "pending" && !pendingResolve ? "interrupted" : m.status;
     const cls = st === "ok" ? "ok" : st === "pending" ? "" : "bad";
@@ -363,15 +404,30 @@ async function streamOnce(c, reply, el, ragCtx) {
   if (ragCtx) sys = (sys ? sys + "\n\n" : "") + "Answer using the document excerpts below when they are relevant. Cite the file name for facts you take from them. If the excerpts do not contain the answer, say so instead of guessing.\n\n" + ragCtx;
   if (settings.agent) sys = (sys ? sys + "\n\n" : "") + (curAgent()?.prompt ? curAgent().prompt + "\n\n" : "") + "You are an agent with tools that act inside a workspace folder. Use relative paths. Call tools to inspect files before changing them. When the task is done, reply with a short summary and no tool call.";
   if (sys) msgs.push({ role: "system", content: sys });
-  for (const m of c.messages) {
-    if (m === reply) break;
+  const hist = c.messages.slice(0, Math.max(0, c.messages.indexOf(reply)));
+  const imgMsgs = hist.filter((m) => m.role === "user" && liveImgs(m).length).slice(-4);
+  let model = curAgent()?.model || settings.model, sendImages = imgMsgs.length > 0, imgHint = "";
+  if (sendImages && !isVisionModel(model)) {
+    if (!visionInfo.preferred) await loadVision();
+    if (settings.agent) { sendImages = false; imgHint = "Use the describe_image tool to look at it."; }
+    else if (visionInfo.preferred) { model = visionInfo.preferred; reply.visionNote = model; reply.model = model; const w = el.querySelector(".who"); if (w) w.textContent = model; }
+    else throw new Error("This chat has an image, but no vision model is installed. Open Settings > Vision and install one (for example gemma3:4b), or choose a cloud model that can see images.");
+  }
+  for (const m of hist) {
     if (m.role === "tool") { if (m.status !== "pending") msgs.push({ role: "tool", tool_name: m.tool_name, content: m.content || "" }); }
     else if (m.role === "assistant") { if (m.content || m.tool_calls?.length) { const o = { role: "assistant", content: m.content || "" }; if (m.tool_calls?.length) o.tool_calls = m.tool_calls; msgs.push(o); } }
-    else msgs.push({ role: "user", content: m.content });
+    else {
+      const o = { role: "user", content: userContent(m) };
+      if (m.images && m.images.length) {
+        if (sendImages && imgMsgs.includes(m)) o.images = liveImgs(m).map((x) => x.dataUrl.split(",")[1]);
+        else o.content += m.images.map((x) => `\n\n[Attached image: ${x.path || x.name}. ${imgHint || "It is no longer shown to you."}]`).join("");
+      }
+      msgs.push(o);
+    }
   }
   const options = { temperature: settings.temp, num_ctx: settings.ctx };
   if (settings.maxtok > 0) options.num_predict = settings.maxtok;
-  const body = { model: curAgent()?.model || settings.model, messages: msgs, stream: true, options };
+  const body = { model, messages: msgs, stream: true, options };
   if (settings.agent && activeTools().length) body.tools = activeTools().map((t) => t.schema);
   const r = await fetch("/api/chat", { method: "POST", signal: abort.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
@@ -386,7 +442,7 @@ async function streamOnce(c, reply, el, ragCtx) {
       if (j.message?.content) reply.content += j.message.content;
       if (j.message?.thinking) reply.thinking += j.message.thinking;
       if (j.message?.tool_calls?.length) reply.tool_calls = (reply.tool_calls || []).concat(j.message.tool_calls);
-      if (j.done && j.eval_count) reply.stats = `${j.eval_count} tokens · ${(j.eval_count / (j.eval_duration / 1e9)).toFixed(1)} tok/s`;
+      if (j.done && j.eval_count) reply.stats = `${j.eval_count} tokens · ${(j.eval_count / (j.eval_duration / 1e9)).toFixed(1)} tok/s` + (reply.visionNote ? ` · answered by vision model ${reply.visionNote}` : "");
       fillMsg(el, reply); $("log").scrollTop = $("log").scrollHeight;
     }
   }
@@ -426,10 +482,14 @@ async function runToolCall(c, call) {
   fillMsg(el, tm); save();
 }
 
-async function send(text) {
+async function send(text, atts = []) {
   const c = active() || (newChat(), active());
   if (!settings.model) { alert("No model selected. Is Ollama running and a model pulled?"); return; }
-  c.messages.push({ role: "user", content: text });
+  const um = { role: "user", content: text };
+  const imgs = atts.filter((a) => a.kind === "image"), docs = atts.filter((a) => a.kind === "doc");
+  if (imgs.length) um.images = imgs.map((a) => ({ name: a.name, path: a.path, dataUrl: a.dataUrl }));
+  if (docs.length) um.files = docs.map((a) => ({ name: a.name, path: a.path, pages: a.pages, chars: a.chars, warning: a.warning, text: (a.text || "").slice(0, FILE_INLINE) }));
+  c.messages.push(um);
   if (c.title === "New chat") c.title = text.slice(0, 40);
   save(); render();
   abort = new AbortController();
@@ -478,8 +538,11 @@ async function send(text) {
 $("form").onsubmit = (e) => {
   e.preventDefault();
   if (abort) { abort.abort(); if (pendingResolve) pendingResolve(false); return; }
-  const t = $("input").value.trim(); if (!t) return;
-  $("input").value = ""; $("input").style.height = "auto"; send(t);
+  if (pending.some((a) => a.status === "loading")) return;
+  const atts = pending.filter((a) => a.status === "ready");
+  let t = $("input").value.trim(); if (!t && !atts.length) return;
+  if (!t) t = atts.some((a) => a.kind === "image") ? "Describe this image." : "Summarize this document.";
+  $("input").value = ""; $("input").style.height = "auto"; pending = []; renderAttach(); send(t, atts);
 };
 $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } });
 $("input").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 200) + "px"; });
@@ -523,7 +586,7 @@ async function indexNow() {
   $("indexDocs").disabled = true;
   try {
     const j = await panelFetch("/panel/docs/index", {});
-    $("docInfo").textContent = j.error ? "Error: " + j.error : `${j.files} files · ${j.chunks} chunks · ${j.embedded} updated, ${j.unchanged} unchanged`;
+    $("docInfo").textContent = j.error ? "Error: " + j.error : `${j.files} files · ${j.chunks} chunks · ${j.embedded} updated, ${j.unchanged} unchanged` + (j.warnings && j.warnings.length ? " · ⚠ " + j.warnings.slice(0, 3).join(" | ") : "");
   } catch (e) { $("docInfo").textContent = "Error: " + e.message; }
   $("indexDocs").disabled = false;
 }
@@ -532,13 +595,112 @@ $("addDocs").onclick = () => $("docFiles").click();
 $("docFiles").onchange = async (e) => {
   const errs = [];
   for (const f of e.target.files) {
-    const j = await panelFetch("/panel/upload", { name: f.name, content: await f.text() });
+    const j = await panelFetch("/panel/upload", { name: f.name, b64: b64of(await f.arrayBuffer()) });
     if (j.error) errs.push(j.error);
+    else if (j.kind === "image") errs.push(f.name + ": images are not searchable documents. Attach them in the chat instead (saved to " + j.saved + ").");
   }
   e.target.value = "";
   if (errs.length) alert(errs.join("\n"));
   await indexNow();
 };
+// ---- attachments and vision ----
+const FILE_INLINE = 12000, IMG_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+let pending = [], visionInfo = { models: [], preferred: "", recommended: [] };
+function userContent(m) { // what the model sees: your text plus the text of any attached documents
+  let s = m.content || "";
+  for (const f of m.files || []) {
+    const have = (f.text || "").length;
+    s += "\n\n[Attached file: " + f.path + (f.pages ? ", " + f.pages + " pages" : "") + "]\n" + (f.text || "") +
+      (f.chars > have ? "\n…[showing the first " + have + " of " + f.chars + " characters. The whole file is saved at " + f.path + "; use the read_file tool (with offset) or search_docs to get the rest.]" : "") + (f.warning ? "\n[note: " + f.warning + "]" : "");
+  }
+  return s;
+}
+const isVisionModel = (m) => isCloudModel(m) || visionInfo.models.includes(m);
+const b64of = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const readDataUrl = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+async function shrinkImage(file) { // keep small png/jpeg as they are, otherwise scale to 1280px and re-encode as JPEG (models want png/jpeg, and storage is limited)
+  const bmp = await createImageBitmap(file), long = Math.max(bmp.width, bmp.height);
+  if (file.size < 250000 && long <= 1280 && /^image\/(png|jpeg)$/.test(file.type)) return await readDataUrl(file);
+  const k = Math.min(1, 1280 / long), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(bmp, 0, 0, w, h);
+  return cv.toDataURL("image/jpeg", 0.85);
+}
+function renderAttach() {
+  const bar = $("attachBar");
+  bar.classList.toggle("on", pending.length > 0);
+  bar.innerHTML = "";
+  pending.forEach((a, i) => {
+    const d = document.createElement("div"); d.className = "achip" + (a.status === "error" ? " err" : "");
+    if (a.dataUrl) { const im = new Image(); im.src = a.dataUrl; d.appendChild(im); }
+    const w = document.createElement("div"); w.style.minWidth = "0";
+    const n = document.createElement("div"); n.className = "n"; n.textContent = (a.kind === "doc" ? "📄 " : "") + a.name; w.appendChild(n);
+    const s = document.createElement("div"); s.className = "s";
+    s.textContent = a.status === "loading" ? "reading…" : a.status === "error" ? a.error : a.kind === "doc" ? (a.pages ? a.pages + " pages · " : "") + a.chars + " characters" + (a.chars > FILE_INLINE ? " (first " + FILE_INLINE + " sent, rest searchable)" : "") + (a.warning ? " · ⚠ " + a.warning : "") : "ready";
+    w.appendChild(s); d.appendChild(w);
+    const x = document.createElement("span"); x.className = "x"; x.textContent = "✕"; x.title = "Remove"; x.onclick = () => { pending.splice(i, 1); renderAttach(); }; d.appendChild(x);
+    bar.appendChild(d);
+  });
+  let hint = "";
+  if (pending.some((a) => a.kind === "image")) {
+    const m = curAgent()?.model || settings.model;
+    if (isVisionModel(m)) hint = "";
+    else if (!visionInfo.preferred) hint = "No vision model is installed, so images can't be read yet. Open Settings > Vision to install one.";
+    else if (settings.agent) hint = "Agent mode: the bot will look at the image with its describe_image tool (using " + visionInfo.preferred + ").";
+    else hint = "Your chat model can't see images, so " + visionInfo.preferred + " will answer this message.";
+  }
+  $("attachHint").textContent = hint;
+}
+async function addFiles(files) {
+  for (const f of files) {
+    const att = { name: f.name || "pasted", kind: IMG_RE.test(f.name || "") || (f.type || "").startsWith("image/") ? "image" : "doc", status: "loading" };
+    pending.push(att); renderAttach();
+    try {
+      if (att.kind === "image") {
+        att.dataUrl = await shrinkImage(f);
+        const j = await panelFetch("/panel/upload", { name: (att.name.replace(/\.[^.]+$/, "") || "image") + (att.dataUrl.startsWith("data:image/png") ? ".png" : ".jpg"), b64: att.dataUrl.split(",")[1], unique: true });
+        if (j.error) throw new Error(j.error);
+        att.path = j.saved;
+      } else {
+        const j = await panelFetch("/panel/upload", { name: att.name, b64: b64of(await f.arrayBuffer()) });
+        if (j.error) throw new Error(j.error);
+        Object.assign(att, { path: j.saved, text: j.text, chars: j.chars, pages: j.pages, warning: j.warning });
+      }
+      att.status = "ready";
+    } catch (e) { att.status = "error"; att.error = e.message; }
+    renderAttach();
+  }
+}
+$("attachBtn").onclick = () => $("attachFiles").click();
+$("attachFiles").onchange = (e) => { addFiles([...e.target.files]); e.target.value = ""; };
+$("input").addEventListener("paste", (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
+["dragenter", "dragover"].forEach((ev) => $("form").addEventListener(ev, (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); $("form").classList.add("drag"); } }));
+["dragleave", "drop"].forEach((ev) => $("form").addEventListener(ev, () => $("form").classList.remove("drag")));
+$("form").addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } });
+async function loadVision() {
+  try { visionInfo = await panelFetch("/panel/vision"); } catch { visionInfo = { models: [], preferred: "", recommended: [] }; }
+  renderVision(); renderAttach();
+}
+function renderVision() {
+  $("visionInfo").textContent = visionInfo.models.length ? "Installed: " + visionInfo.models.join(", ") + ". Used automatically when you attach an image." : "No vision model installed yet.";
+  $("visionBar").innerHTML = (visionInfo.recommended || []).filter((r) => !visionInfo.models.includes(r.name)).map((r) => '<button type="button" data-pull="' + esc(r.name) + '">Install ' + esc(r.name) + " (" + esc(r.size) + ')</button><span style="color:var(--dim);font-size:12px">' + esc(r.note) + "</span>").join("") + '<span id="pullMsg" style="font-size:12.5px"></span>';
+}
+$("visionBar").addEventListener("click", (e) => { const b = e.target.closest("button[data-pull]"); if (b) pullModel(b.dataset.pull); });
+async function pullModel(name) {
+  if (!confirm("Download " + name + " from the Ollama library? It is a one-time download and uses disk space (see the size on the button).")) return;
+  const msg = $("pullMsg"); document.querySelectorAll("#visionBar button").forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/api/pull", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: name, stream: true }) });
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "", err = "";
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true }); let i;
+      while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue; const j = JSON.parse(line); if (j.error) err = j.error; else msg.textContent = " " + j.status + (j.total ? " " + Math.round((100 * (j.completed || 0)) / j.total) + "%" : ""); }
+    }
+    if (err) { msg.textContent = " Error: " + err; return; }
+  } catch (e) { msg.textContent = " Error: " + e.message; return; }
+  await loadVision(); await loadModels(); renderAttach();
+}
 // ---- MCP servers ----
 const MCP_PRESETS = {
   filesystem: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", workspacePath || "."] }),
@@ -750,7 +912,7 @@ $("export").onclick = () => {
 };
 
 if (!active()) cur = chats[0]?.id ?? null;
-syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks();
+syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks(); loadVision();
 </script>
 </body>
 </html>

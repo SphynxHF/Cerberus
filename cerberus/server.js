@@ -10,6 +10,7 @@ const { exec } = require("child_process");
 const { createMcp } = require("./mcp");
 const { createAgents } = require("./agents");
 const { createCloud, PRESETS } = require("./cloud");
+const { extractDoc, DOC_EXT } = require("./extract");
 
 let CONFIG = {}; // written by install.ps1: { model, embedModel }
 try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8").replace(/^\uFEFF/, "")); } catch {}
@@ -43,6 +44,29 @@ function lineDiff(before, after) {
 }
 const journalView = () => journal.slice().reverse().map((c) => ({ id: c.id, at: c.at, path: c.path, kind: c.kind, by: c.by, undone: c.undone, big: c.big, diff: c.big ? "(file too large to show)" : lineDiff(c.before, c.after) }));
 
+// ---------- vision models (Ollama reports a "vision" capability per model) ----------
+const IMG_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+const VISION_NAME = /vl\b|vision|llava|gemma3|minicpm-v|moondream|bakllava|-vl:|qwen2\.5vl|qwen3-vl/i;
+const VISION_PREF = [/qwen3-vl|qwen2\.5vl/i, /gemma3/i, /llama3\.2-vision/i, /minicpm-v/i, /llava/i];
+const VISION_RECOMMENDED = [
+  { name: "gemma3:4b", size: "3.3 GB", note: "fast, good all-round vision; fits easily next to your chat model" },
+  { name: "qwen2.5vl:7b", size: "6.0 GB", note: "best at reading text, screenshots and documents; needs a bigger GPU" },
+];
+let visionCache = { at: 0, models: [] };
+async function visionModels(force) {
+  if (!force && Date.now() - visionCache.at < 30000) return visionCache.models;
+  let names = [];
+  try { names = ((await (await fetch(OLLAMA.origin + "/api/tags")).json()).models || []).map((m) => m.name).filter((n) => !/embed/i.test(n)); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    let caps = null;
+    try { caps = (await (await fetch(OLLAMA.origin + "/api/show", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: n }) })).json()).capabilities || null; } catch {}
+    if (Array.isArray(caps) ? caps.includes("vision") : VISION_NAME.test(n)) out.push(n);
+  }
+  visionCache = { at: Date.now(), models: out }; return out;
+}
+const pickVision = (list) => { for (const re of VISION_PREF) { const m = list.find((n) => re.test(n)); if (m) return m; } return list[0] || ""; };
+
 // ---------- tools ----------
 const safe = (p = ".") => {
   const full = path.resolve(ROOT, String(p));
@@ -65,9 +89,16 @@ const TOOLS = {
   },
   read_file: {
     approval: false,
-    description: "Read a text file from the workspace (first 12000 characters).",
-    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
-    run: async ({ path: p }) => cap(await fs.promises.readFile(safe(p), "utf8")),
+    description: "Read a file from the workspace: text files, plus the text of .pdf and .docx documents. Returns 12000 characters at a time; use offset to continue a long file.",
+    parameters: { type: "object", properties: { path: { type: "string" }, offset: { type: "number", description: "Character to start from, default 0" } }, required: ["path"] },
+    run: async ({ path: p, offset }) => {
+      const f = safe(p), start = Math.max(0, parseInt(offset, 10) || 0);
+      let text, note = "";
+      if (DOC_EXT.has(path.extname(f).toLowerCase())) { const d = extractDoc(f, await fs.promises.readFile(f)); text = d.text; if (d.warning) note = "[note: " + d.warning + "]\n"; }
+      else text = await fs.promises.readFile(f, "utf8");
+      const chunk = text.slice(start, start + 12000);
+      return note + chunk + (text.length > start + 12000 ? `\n…[truncated; ${text.length - start - 12000} more characters, call read_file again with offset ${start + 12000}]` : "");
+    },
   },
   search_files: {
     approval: false,
@@ -125,6 +156,22 @@ const TOOLS = {
       await fs.promises.writeFile(f, next, "utf8");
       record(path.relative(ROOT, f), src, next, ctx && ctx.by);
       return `Edited ${path.relative(ROOT, f)} (1 replacement)`;
+    },
+  },
+  describe_image: {
+    approval: false,
+    description: "Look at an image file in the workspace (png, jpg, gif, webp, bmp) using a local vision model and answer a question about it. By default it describes the image and transcribes any visible text. Uploaded images are saved in the uploads/ folder.",
+    parameters: { type: "object", properties: { path: { type: "string" }, question: { type: "string", description: "What to look for in the image" } }, required: ["path"] },
+    run: async ({ path: p, question }) => {
+      const f = safe(p);
+      if (!IMG_EXT.has(path.extname(f).toLowerCase())) throw new Error("Not an image file (png, jpg, gif, webp, bmp)");
+      const data = await fs.promises.readFile(f);
+      if (data.length > 12e6) throw new Error("Image is larger than 12 MB");
+      const models = await visionModels();
+      if (!models.length) throw new Error("No vision model is installed. In Cerberus open Settings > Vision and install one, or run: ollama pull gemma3:4b");
+      const body = { model: pickVision(models), stream: false, options: { temperature: 0.2, num_ctx: 4096 }, messages: [{ role: "user", content: String(question || "Describe this image in detail. Transcribe any visible text exactly."), images: [data.toString("base64")] }] };
+      const j = await chatOnce(body);
+      return cap((j.message && j.message.content) || "(the model returned no description)");
     },
   },
   search_docs: {
@@ -185,9 +232,9 @@ async function listTextFiles() {
       if (SKIP.has(e.name) || e.name.startsWith(".")) continue;
       const f = path.join(dir, e.name);
       if (e.isDirectory()) await walk(f);
-      else if (TEXT_EXT.has(path.extname(e.name).toLowerCase())) {
+      else if (TEXT_EXT.has(path.extname(e.name).toLowerCase()) || DOC_EXT.has(path.extname(e.name).toLowerCase())) {
         const st = await fs.promises.stat(f);
-        if (st.size <= 2e6) out.push({ f, rel: path.relative(ROOT, f).replace(/\\/g, "/"), mtime: st.mtimeMs, size: st.size });
+        if (st.size <= (DOC_EXT.has(path.extname(e.name).toLowerCase()) ? 25e6 : 2e6)) out.push({ f, rel: path.relative(ROOT, f).replace(/\\/g, "/"), mtime: st.mtimeMs, size: st.size });
       }
     }
   };
@@ -196,12 +243,17 @@ async function listTextFiles() {
 }
 async function indexDocs() {
   if (index.model !== EMBED_MODEL) index = { model: EMBED_MODEL, files: {} };
-  const files = await listTextFiles(), seen = new Set(); let embedded = 0, skipped = 0;
+  const files = await listTextFiles(), seen = new Set(), warnings = []; let embedded = 0, skipped = 0;
   for (const { f, rel, mtime, size } of files) {
     seen.add(rel);
     const old = index.files[rel];
     if (old && old.mtime === mtime && old.size === size) { skipped++; continue; }
-    const pieces = chunkText(await fs.promises.readFile(f, "utf8")), chunks = [];
+    let text = "";
+    if (DOC_EXT.has(path.extname(f).toLowerCase())) {
+      try { const d = extractDoc(f, await fs.promises.readFile(f)); text = d.text; if (d.warning) warnings.push(rel + ": " + d.warning); }
+      catch (e) { warnings.push(rel + ": " + e.message); }
+    } else text = await fs.promises.readFile(f, "utf8");
+    const pieces = chunkText(text), chunks = [];
     for (let i = 0; i < pieces.length; i += 16) {
       const batch = pieces.slice(i, i + 16);
       const vecs = await embed(batch.map((t) => `${rel}\n${t}`), "doc");
@@ -211,7 +263,7 @@ async function indexDocs() {
   }
   for (const rel of Object.keys(index.files)) if (!seen.has(rel)) delete index.files[rel];
   await fs.promises.writeFile(INDEX_FILE, JSON.stringify(index));
-  return { ...docStatus(), embedded, unchanged: skipped };
+  return { ...docStatus(), embedded, unchanged: skipped, warnings };
 }
 function docStatus() {
   const names = Object.keys(index.files);
@@ -256,8 +308,8 @@ process.on("SIGTERM", () => { stopMcp(); process.exit(0); });
 
 // ---------- http ----------
 const json = (res, code, obj) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
-const readBody = (req) => new Promise((ok, no) => {
-  let b = ""; req.on("data", (d) => { b += d; if (b.length > 5e6) { no(new Error("too large")); req.destroy(); } });
+const readBody = (req, limit = 5e6) => new Promise((ok, no) => {
+  let b = ""; req.on("data", (d) => { b += d; if (b.length > limit) { no(new Error("too large")); req.destroy(); } });
   req.on("end", () => { try { ok(b ? JSON.parse(b) : {}); } catch (e) { no(e); } });
 });
 
@@ -286,17 +338,32 @@ http.createServer(async (req, res) => {
     if (url === "/panel/mcp/status") return json(res, 200, { servers: mcp.status() });
     if (url === "/panel/mcp/config" && req.method === "GET") return json(res, 200, { text: mcp.readConfigText() });
     if (url === "/panel/docs/list") return json(res, 200, docStatus());
+    if (url === "/panel/vision" && req.method === "GET") { const models = await visionModels(true); return json(res, 200, { models, preferred: pickVision(models), recommended: VISION_RECOMMENDED }); }
     if (req.method !== "POST") return json(res, 405, { error: "POST only" });
     try {
-      const body = await readBody(req);
+      const body = await readBody(req, url === "/panel/upload" ? 4.5e7 : 5e6);
       if (url === "/panel/docs/index") return json(res, 200, await indexDocs());
       if (url === "/panel/docs/search") return json(res, 200, { results: await searchDocs(body.query, body.k) });
       if (url === "/panel/upload") {
-        const name = path.basename(String(body.name || ""));
-        if (!TEXT_EXT.has(path.extname(name).toLowerCase())) return json(res, 200, { error: `Unsupported file type: ${name} (text files only; convert PDFs/Word to .txt or .md)` });
-        await fs.promises.mkdir(path.join(ROOT, "docs"), { recursive: true });
-        await fs.promises.writeFile(path.join(ROOT, "docs", name), String(body.content ?? ""), "utf8");
-        return json(res, 200, { saved: "docs/" + name });
+        // body: { name, content } for text, or { name, b64 } for binary files (PDF, Word, images)
+        const name = path.basename(String(body.name || "file")).replace(/[^\w.\- ()[\]]/g, "_").slice(0, 120) || "file", ext = path.extname(name).toLowerCase();
+        const data = body.b64 ? Buffer.from(String(body.b64), "base64") : Buffer.from(String(body.content ?? ""), "utf8");
+        const put = async (dir, fname) => { await fs.promises.mkdir(path.join(ROOT, dir), { recursive: true }); await fs.promises.writeFile(path.join(ROOT, dir, fname), data); return dir + "/" + fname; };
+        if (IMG_EXT.has(ext)) {
+          if (data.length > 12e6) return json(res, 200, { error: `${name} is larger than 12 MB` });
+          return json(res, 200, { kind: "image", saved: await put("uploads", body.unique ? Date.now().toString(36) + "-" + name : name), bytes: data.length });
+        }
+        if (DOC_EXT.has(ext)) {
+          if (data.length > 25e6) return json(res, 200, { error: `${name} is larger than 25 MB` });
+          let d; try { d = extractDoc(name, data); } catch (e) { return json(res, 200, { error: `${name}: ${e.message}` }); }
+          return json(res, 200, { kind: "doc", saved: await put("docs", name), chars: d.text.length, pages: d.pages, warning: d.warning || "", text: d.text.slice(0, 60000) });
+        }
+        if (TEXT_EXT.has(ext)) {
+          if (data.length > 5e6) return json(res, 200, { error: `${name} is larger than 5 MB` });
+          const text = data.toString("utf8");
+          return json(res, 200, { kind: "text", saved: await put("docs", name), chars: text.length, text: text.slice(0, 60000) });
+        }
+        return json(res, 200, { error: `Unsupported file type: ${name}. Supported: text and code files, PDF, Word (.docx), and images (png, jpg, gif, webp, bmp).` });
       }
       if (url === "/panel/mcp/config") { mcp.writeConfigText(body.text); mcp.reload(); return json(res, 200, { servers: mcp.status() }); }
       if (url === "/panel/agents") return json(res, 200, { agents: bots.save(body.agents) });
