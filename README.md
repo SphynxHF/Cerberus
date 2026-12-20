@@ -29,6 +29,9 @@ Needs: Windows with winget (built into current Windows 11/10), about 10 GB free 
 | Tasks | Give a bot a goal and it works in the background, pausing for your approval when needed |
 | Schedules | Run a bot every N minutes, daily, or when files in a folder change. Unattended, so only "no ask" tools work |
 
+## Updates
+Cerberus checks this repo's GitHub releases once a day (and on demand in Settings) and shows a banner when a newer version exists. Nothing installs until you click **Update now**: it downloads `Cerberus.zip`, verifies it against the release's `Cerberus.zip.sha256`, backs up the current code to `previous/`, swaps in the new files and restarts. Your settings, bots, schedules, providers and workspace are never touched, and **Roll back** in Settings restores the previous version. Turn the check off in Settings, or set `CERBERUS_UPDATE_CHECK=0`. Unsigned: the protection is HTTPS plus the checksum, so keep two-factor on the GitHub account that publishes releases. Run `node cerberus/tests/update.test.js` for the end-to-end test.
+
 ## Safety
 
 - The server only listens on `127.0.0.1`, checks the Host header, and requires a per-start random token for tool endpoints.

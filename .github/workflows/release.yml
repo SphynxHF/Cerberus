@@ -12,13 +12,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build Cerberus-Setup.exe and Cerberus.zip
         shell: powershell
+        env:
+          CERBERUS_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File cerberus/build-exe.ps1
+      - name: Checksum for the in-app updater
+        shell: powershell
+        run: |
+          $h = (Get-FileHash Cerberus.zip -Algorithm SHA256).Hash.ToLower()
+          "$h  Cerberus.zip" | Out-File -Encoding ascii Cerberus.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: cerberus
           path: |
             Cerberus-Setup.exe
             Cerberus.zip
+            Cerberus.zip.sha256
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -26,3 +34,4 @@ jobs:
           files: |
             Cerberus-Setup.exe
             Cerberus.zip
+            Cerberus.zip.sha256

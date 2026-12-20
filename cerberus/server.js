@@ -11,6 +11,7 @@ const { createMcp } = require("./mcp");
 const { createAgents } = require("./agents");
 const { createCloud, PRESETS } = require("./cloud");
 const { extractDoc, DOC_EXT } = require("./extract");
+const { createUpdater } = require("./updater");
 
 let CONFIG = {}; // written by install.ps1: { model, embedModel }
 try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8").replace(/^\uFEFF/, "")); } catch {}
@@ -302,6 +303,19 @@ const chatOnce = async (body, signal) => {
 };
 const bots = createAgents({ chatOnce, root: ROOT, schedFile: process.env.SCHEDULES_FILE || path.join(__dirname, "schedules.json"), file: process.env.AGENTS_FILE || path.join(__dirname, "agents.json"), defaultModel: () => { refreshModel(); return CONFIG.model || firstModel; }, getToolDefs: allToolDefs, execTool });
 const stopMcp = () => { try { bots.cancelAll(); mcp.stopAll(); } catch {} };
+// Restart after an update. Under Start.bat/start.ps1 (CERBERUS_SUPERVISED) exit code 75 means "start me again";
+// otherwise start a detached copy a moment after this one has released the port.
+const updater = createUpdater({
+  root: __dirname,
+  runningTasks: () => bots.list().filter((t) => t.status === "running" || t.status === "waiting").length,
+  restart: () => {
+    stopMcp();
+    if (process.env.CERBERUS_SUPERVISED) process.exit(75);
+    const code = "setTimeout(()=>require('child_process').spawn(process.execPath,['server.js'],{cwd:process.argv[1],detached:true,stdio:'ignore',windowsHide:true}).unref(),1500)";
+    require("child_process").spawn(process.execPath, ["-e", code, __dirname], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    process.exit(0);
+  },
+});
 process.on("exit", stopMcp);
 process.on("SIGINT", () => { stopMcp(); process.exit(0); });
 process.on("SIGTERM", () => { stopMcp(); process.exit(0); });
@@ -338,6 +352,7 @@ http.createServer(async (req, res) => {
     if (url === "/panel/mcp/status") return json(res, 200, { servers: mcp.status() });
     if (url === "/panel/mcp/config" && req.method === "GET") return json(res, 200, { text: mcp.readConfigText() });
     if (url === "/panel/docs/list") return json(res, 200, docStatus());
+    if (url === "/panel/update" && req.method === "GET") return json(res, 200, updater.state());
     if (url === "/panel/vision" && req.method === "GET") { const models = await visionModels(true); return json(res, 200, { models, preferred: pickVision(models), recommended: VISION_RECOMMENDED }); }
     if (req.method !== "POST") return json(res, 405, { error: "POST only" });
     try {
@@ -378,6 +393,10 @@ http.createServer(async (req, res) => {
         c.undone = true; try { fs.writeFileSync(JOURNAL_FILE, JSON.stringify(journal)); } catch {}
         return json(res, 200, { ok: true, changes: journalView() });
       }
+      if (url === "/panel/update/check") return json(res, 200, await updater.check());
+      if (url === "/panel/update/settings") return json(res, 200, updater.setCheck(body.check));
+      if (url === "/panel/update/install") { try { return json(res, 200, await updater.install({ force: !!body.force })); } catch (e) { return json(res, 200, { error: e.message, needsForce: !!e.needsForce }); } }
+      if (url === "/panel/update/rollback") { try { return json(res, 200, updater.rollback()); } catch (e) { return json(res, 200, { error: e.message }); } }
       if (url === "/panel/providers") return json(res, 200, { providers: cloud.save(body.providers) });
       if (url === "/panel/schedules") return json(res, 200, { schedules: bots.saveScheds(body.schedules) });
       if (url === "/panel/schedules/run") { bots.runSchedNow(body.id); return json(res, 200, { ok: true }); }
@@ -440,5 +459,6 @@ http.createServer(async (req, res) => {
 }).listen(PORT, HOST, () => {
   console.log(`Cerberus: http://localhost:${PORT}\n  Ollama:    ${OLLAMA.origin}\n  Workspace: ${ROOT}`);
   mcp.reload();
-  refreshModel().then(() => bots.startScheduler());   // start any MCP servers listed in mcp.json
+  refreshModel().then(() => bots.startScheduler());
+  updater.startAuto();   // start any MCP servers listed in mcp.json
 });

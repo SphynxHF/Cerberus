@@ -136,6 +136,11 @@
   #attachHint { flex-basis:100%; font-size:12px; color:var(--warn); }
   .atts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; } .atts img { max-height:150px; max-width:260px; border-radius:8px; border:1px solid var(--line); }
   .fchip { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:3px 8px; font-size:12.5px; color:var(--dim); }
+  #updBar { display:none; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 16px; background:#2a0d12; border-bottom:1px solid #6b1f2a; font-size:13px; }
+  #updBar.on { display:flex; } #updBar b { color:var(--accent2); } #updBar .spacer { flex:1; }
+  #updBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  #updBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; } #updBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  #updBox .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } #updInfo { font-size:12.5px; color:var(--dim); }
   #visionBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
   #visionBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; } #visionBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
   #visionBox .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } #visionInfo { font-size:12.5px; color:var(--dim); }
@@ -154,6 +159,7 @@
   <div class="foot"><button id="newChat" class="primary">+ New chat</button><button id="export">Export</button></div>
 </aside>
 <main>
+  <div id="updBar"></div>
   <header>
     <select id="model" title="Model"></select>
     <span id="cloudNote" title="This conversation is sent to a cloud company, not kept on your PC">☁ cloud model: your messages leave this PC</span>
@@ -206,6 +212,15 @@
       <span id="docInfo">not indexed</span>
     </label>
     <label>Passages per question<input id="topk" type="number" min="1" max="10" value="5"></label>
+    <div id="updBox">
+      <h3>Updates <small>Cerberus checks GitHub for new releases. It only installs one when you click Update</small></h3>
+      <div id="updInfo"></div>
+      <div class="bar">
+        <button id="updCheck" type="button">Check now</button>
+        <button id="updRollback" type="button" style="display:none">Roll back</button>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input id="updAuto" type="checkbox"> Check automatically once a day</label>
+      </div>
+    </div>
     <div id="visionBox">
       <h3>Vision (image input) <small>lets chats and bots read photos, screenshots and scanned pages. Runs on this PC</small></h3>
       <div id="visionInfo"></div>
@@ -701,6 +716,45 @@ async function pullModel(name) {
   } catch (e) { msg.textContent = " Error: " + e.message; return; }
   await loadVision(); await loadModels(); renderAttach();
 }
+// ---- updates ----
+let upd = null;
+const verTxt = (v) => (v ? "v" + v : "unknown");
+function renderUpd() {
+  if (!upd) return;
+  const bar = $("updBar");
+  if (upd.busy) { bar.className = "on"; bar.innerHTML = "<b>Updating Cerberus…</b> " + esc({ downloading: "downloading", verifying: "checking the download", installing: "installing", restarting: "restarting, this page will reload" }[upd.busy] || upd.busy); }
+  else if (upd.available) {
+    bar.className = "on";
+    bar.innerHTML = "<b>Cerberus " + esc(verTxt(upd.latest)) + " is available</b> (you have " + esc(verTxt(upd.version)) + ') <span class="spacer"></span><button type="button" id="updNotes">What\'s new</button><button type="button" class="primary" id="updNow">Update now</button><button type="button" id="updLater">Later</button>';
+    $("updNow").onclick = () => doUpdate(false);
+    $("updLater").onclick = () => { bar.className = ""; };
+    $("updNotes").onclick = () => alert(upd.notes || "No release notes.");
+  } else bar.className = "";
+  $("updInfo").textContent = upd.dev ? "This copy is not an installed release (no version.txt), so it does not update itself." :
+    "You have " + verTxt(upd.version) + ". " + (upd.error ? upd.error : upd.available ? verTxt(upd.latest) + " is available." : upd.checkedAt ? "Up to date (checked " + new Date(upd.checkedAt).toLocaleTimeString() + ")." : "Not checked yet.");
+  $("updCheck").disabled = upd.dev || upd.checking; $("updCheck").textContent = upd.checking ? "Checking…" : "Check now";
+  $("updAuto").checked = !!upd.check;
+  $("updRollback").style.display = upd.previous ? "" : "none"; $("updRollback").textContent = "Roll back to " + verTxt(upd.previous && upd.previous !== "older" ? upd.previous : "") .replace("unknown", "previous version");
+}
+async function loadUpd() { try { upd = await panelFetch("/panel/update"); } catch { return; } renderUpd(); }
+async function afterRestart() {
+  for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 1000)); try { const r = await fetch("/", { cache: "no-store" }); if (r.ok) { location.reload(); return; } } catch {} }
+  $("updBar").className = "on"; $("updBar").textContent = "Cerberus did not come back on its own. Run Start.bat to start it.";
+}
+async function doUpdate(force) {
+  upd.busy = "downloading"; renderUpd();
+  const j = await panelFetch("/panel/update/install", { force });
+  if (j.needsForce) { upd.busy = ""; if (confirm(j.error + "\n\nUpdate anyway? They will be cancelled.")) return doUpdate(true); return loadUpd(); }
+  if (j.error) { upd.busy = ""; await loadUpd(); alert(j.error); return; }
+  upd.busy = "restarting"; renderUpd(); afterRestart();
+}
+$("updCheck").onclick = async () => { upd = await panelFetch("/panel/update/check", {}); renderUpd(); };
+$("updAuto").onchange = async (e) => { upd = await panelFetch("/panel/update/settings", { check: e.target.checked }); renderUpd(); };
+$("updRollback").onclick = async () => {
+  if (!confirm("Go back to the version you had before the last update? Your settings, bots and files are kept.")) return;
+  const j = await panelFetch("/panel/update/rollback", {}); if (j.error) { alert(j.error); return; }
+  upd.busy = "restarting"; renderUpd(); afterRestart();
+};
 // ---- MCP servers ----
 const MCP_PRESETS = {
   filesystem: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", workspacePath || "."] }),
@@ -912,7 +966,7 @@ $("export").onclick = () => {
 };
 
 if (!active()) cur = chats[0]?.id ?? null;
-syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks(); loadVision();
+syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks(); loadVision(); loadUpd(); setTimeout(loadUpd, 25000);
 </script>
 </body>
 </html>
