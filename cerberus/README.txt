@@ -40,6 +40,11 @@ TASKS     "Tasks" in the top bar: give a bot a goal and it works in the
           background while you do other things. It pauses and waits for you
           on any tool not marked "No ask". Tasks live in memory: closing
           Cerberus ends them. Bots are saved in agents.json.
+SCHEDULES "Tasks" -> "Scheduled bots": run a bot every N minutes, daily at a
+          time, or when files in a workspace folder change. Runs are
+          unattended and only happen while Cerberus is open. A scheduled bot
+          can only use tools marked "No ask"; anything else is denied, so
+          nothing risky happens while you are away.
 MCP       Settings -> "MCP tool servers" plugs existing tool servers (the
           Model Context Protocol) into Agent mode: web fetch, memory, git,
           databases, and more. Use "Add an example server...", then "Save &

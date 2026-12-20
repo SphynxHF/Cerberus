@@ -211,7 +211,10 @@ const execTool = async (name, args) => {
   const tool = TOOLS[name]; if (!tool) throw new Error(`Unknown tool: ${name}`);
   return tool.run(args);
 };
-const bots = createAgents({ root: ROOT, schedFile: process.env.SCHEDULES_FILE || path.join(__dirname, "schedules.json"), file: process.env.AGENTS_FILE || path.join(__dirname, "agents.json"), ollamaOrigin: OLLAMA.origin, defaultModel: () => CONFIG.model || "", getToolDefs: allToolDefs, execTool });
+// Scheduled bots have no browser to pick a model: use config.json, else the first installed chat model.
+let firstModel = "";
+const refreshModel = () => fetch(OLLAMA.origin + "/api/tags").then((r) => r.json()).then((j) => { const m = (j.models || []).map((x) => x.name).find((n) => !/embed/i.test(n)); if (m) firstModel = m; }).catch(() => {});
+const bots = createAgents({ root: ROOT, schedFile: process.env.SCHEDULES_FILE || path.join(__dirname, "schedules.json"), file: process.env.AGENTS_FILE || path.join(__dirname, "agents.json"), ollamaOrigin: OLLAMA.origin, defaultModel: () => { refreshModel(); return CONFIG.model || firstModel; }, getToolDefs: allToolDefs, execTool });
 const stopMcp = () => { try { bots.cancelAll(); mcp.stopAll(); } catch {} };
 process.on("exit", stopMcp);
 process.on("SIGINT", () => { stopMcp(); process.exit(0); });
@@ -298,5 +301,5 @@ http.createServer(async (req, res) => {
 }).listen(PORT, HOST, () => {
   console.log(`Cerberus: http://localhost:${PORT}\n  Ollama:    ${OLLAMA.origin}\n  Workspace: ${ROOT}`);
   mcp.reload();
-  bots.startScheduler();   // start any MCP servers listed in mcp.json
+  refreshModel().then(() => bots.startScheduler());   // start any MCP servers listed in mcp.json
 });
