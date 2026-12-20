@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="panel-token" content="__PANEL_TOKEN__">
+<title>Cerberus</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2308080a'/%3E%3Cpath fill='%23e5283c' d='M2 26 5 8l5 7 3-9 3 9 3-9 3 9 5-7 3 18-6-4-5 4-5-4-5 4z'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#08080a; --panel:#0f0f12; --panel2:#17171b; --line:#2a1519; --text:#ece7e7; --dim:#8d8386; --accent:#e5283c; --accent2:#ff4d5e; --user:#2e0f15; --bad:#ff8a4c; --warn:#f5b84b; --good:#52d68a; --code:#050506; }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; }
+  body { background:radial-gradient(1200px 500px at 60% -10%, #2a0a10 0%, var(--bg) 60%) fixed, var(--bg); color:var(--text); font:15px/1.55 system-ui,Segoe UI,sans-serif; display:flex; }
+  aside { width:260px; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  aside h1 { font-size:15px; margin:0; padding:14px 16px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; letter-spacing:.28em; font-weight:700; }
+  aside h1 svg { width:26px; height:26px; flex:none; filter:drop-shadow(0 0 6px rgba(229,40,60,.55)); }
+  aside h1 small { display:block; letter-spacing:.04em; font-weight:400; font-size:11px; color:var(--dim); margin-top:1px; }
+  #chats { flex:1; overflow:auto; padding:8px; }
+  .chat { padding:8px 10px; border-radius:8px; cursor:pointer; display:flex; justify-content:space-between; gap:6px; color:var(--dim); }
+  .chat:hover { background:var(--panel2); }
+  .chat.active { background:var(--panel2); color:var(--text); }
+  .chat .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chat .x { opacity:0; color:var(--bad); }
+  .chat:hover .x { opacity:1; }
+  button, select, input, textarea { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; }
+  button { padding:7px 12px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:linear-gradient(180deg,#f0344a,#c41d30); color:#fff; border-color:#ff4d5e; font-weight:600; }
+  button.primary:hover { filter:brightness(1.12); box-shadow:0 0 14px rgba(229,40,60,.45); }
+  button.danger { color:var(--bad); }
+  aside .foot { padding:8px; border-top:1px solid var(--line); display:flex; gap:6px; }
+  aside .foot button { flex:1; }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  header { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; box-shadow:0 1px 0 rgba(229,40,60,.18); }
+  header select { padding:6px 8px; max-width:260px; }
+  .agentToggle { display:flex; align-items:center; gap:6px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; cursor:pointer; user-select:none; }
+  .agentToggle.on { border-color:var(--accent); color:var(--accent2); box-shadow:0 0 10px rgba(229,40,60,.25); }
+  .agentToggle input { accent-color:var(--accent); }
+  .docsToggle.on { border-color:#b0303d; color:#ff8b97; }
+  .docsToggle input { accent-color:var(--accent); }
+  .diff { margin:8px 0 0; font:12.5px Consolas,monospace; white-space:pre-wrap; word-break:break-word; background:var(--code); border:1px solid var(--line); border-radius:8px; padding:8px 10px; max-height:220px; overflow:auto; }
+  .diff .del { color:#ff6b7a; display:block; } .diff .add { color:#7ee2a0; display:block; }
+  .sources { font-size:12px; color:var(--accent2); margin-top:6px; }
+  #docInfo { color:var(--dim); font-size:12px; }
+  #mcpBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  #mcpBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; }
+  #mcpBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  #mcpStatus { font-size:13px; display:flex; flex-direction:column; gap:3px; }
+  #mcpStatus .row { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+  #mcpStatus .dot { width:9px; height:9px; border-radius:50%; display:inline-block; background:var(--dim); flex:none; }
+  #mcpStatus .dot.ready { background:var(--good); } #mcpStatus .dot.starting { background:var(--warn); animation:pulse 1s infinite; } #mcpStatus .dot.error { background:var(--bad); }
+  #mcpStatus .why { color:var(--bad); font-size:12px; white-space:pre-wrap; }
+  #mcpStatus .tn { color:var(--dim); font-size:12px; }
+  @keyframes pulse { 50% { opacity:.3; } }
+  #mcpCfg { width:100%; height:130px; padding:8px; font:12.5px Consolas,monospace; resize:vertical; }
+  #mcpBox .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #mcpMsg { font-size:12px; color:var(--dim); }
+  #agentBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  #agentBox h3, #tasks h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; }
+  #agentBox h3 small, #tasks h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  #agentBox .bar, #tasks .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #agentBox .grid { display:grid; grid-template-columns:1fr 1fr 90px; gap:8px; }
+  #agentBox .grid label { display:flex; flex-direction:column; font-size:12px; color:var(--dim); gap:4px; }
+  #agTools { display:grid; grid-template-columns:minmax(0,1fr) 70px 70px; gap:3px 8px; font-size:12.5px; max-height:200px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+  #agTools .h { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.05em; }
+  #agTools input { accent-color:var(--accent); }
+  #agMsg, #taskMsg { font-size:12px; color:var(--dim); }
+  #tasks { display:none; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); flex-direction:column; gap:10px; max-height:55vh; overflow:auto; }
+  #tasks.open { display:flex; }
+  #tasks textarea { flex:1; min-width:240px; height:54px; padding:8px; }
+  #schedBox { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; }
+  #schedBox .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; padding:5px 0; border-bottom:1px solid var(--line); }
+  #schedBox .row .g { flex:1; min-width:160px; } #schedBox .row .m { color:var(--dim); font-size:12px; }
+  #schedBox input[type=number] { width:80px; padding:5px 8px; } #schedBox input[type=time] { padding:4px 8px; } #schedBox input[type=text] { padding:5px 8px; width:150px; }
+  .task { border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--panel2); font-size:13px; }
+  .task .top { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+  .task .badge { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid var(--line); text-transform:uppercase; letter-spacing:.05em; }
+  .task .badge.running { color:var(--warn); } .task .badge.waiting { color:var(--accent2); border-color:var(--accent); animation:pulse 1.2s infinite; }
+  .task .badge.done { color:var(--good); } .task .badge.failed, .task .badge.cancelled { color:var(--bad); }
+  .task .goal { color:var(--text); flex:1; min-width:160px; }
+  .task .lg { margin-top:6px; font:12px Consolas,monospace; color:var(--dim); white-space:pre-wrap; word-break:break-word; max-height:150px; overflow:auto; }
+  .task .res { margin-top:6px; white-space:pre-wrap; }
+  .task .ask { margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #status { margin-left:auto; font-size:13px; color:var(--dim); }
+  #status::before { content:"●"; margin-right:6px; }
+  #status.ok::before { color:var(--good); } #status.off::before { color:var(--bad); }
+  #settings { display:none; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); gap:14px; flex-wrap:wrap; align-items:flex-start; }
+  #settings.open { display:flex; }
+  #settings label { display:flex; flex-direction:column; font-size:12px; color:var(--dim); gap:4px; }
+  #settings input[type=number] { width:100px; padding:5px 8px; }
+  #sys { width:420px; max-width:100%; height:64px; padding:6px 8px; resize:vertical; }
+  #wsinfo { font-size:12px; color:var(--dim); align-self:flex-end; }
+  #log { flex:1; overflow:auto; padding:20px 0; }
+  .msg { max-width:820px; margin:0 auto; padding:10px 20px; }
+  .msg .who { font-size:12px; color:var(--dim); margin-bottom:2px; text-transform:uppercase; letter-spacing:.05em; }
+  .msg.user .body { background:var(--user); border:1px solid #4a1a22; padding:10px 14px; border-radius:12px; white-space:pre-wrap; }
+  .body p { margin:.4em 0; }
+  .body code { background:var(--panel2); padding:1px 5px; border-radius:4px; font:13px Consolas,monospace; }
+  .body pre { background:var(--code); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; position:relative; }
+  .body pre code { background:none; padding:0; }
+  .body pre .copy { position:absolute; top:6px; right:6px; padding:2px 8px; font-size:12px; }
+  .think { color:var(--dim); font-size:13px; border-left:2px solid var(--line); padding-left:10px; margin:6px 0; white-space:pre-wrap; }
+  .stats { font-size:12px; color:var(--dim); margin-top:4px; }
+  .err { color:var(--bad); }
+  .calls { margin:6px 0; font:13px Consolas,monospace; color:var(--accent2); }
+  .tool { border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:10px 12px; }
+  .tool .head { font:13px Consolas,monospace; color:var(--accent2); word-break:break-all; }
+  .tool pre { margin:8px 0 0; background:var(--code); border:1px solid var(--line); border-radius:8px; padding:8px 10px; max-height:220px; overflow:auto; font:12.5px Consolas,monospace; white-space:pre-wrap; word-break:break-word; }
+  .tool .state { font-size:12px; margin-top:6px; color:var(--dim); }
+  .tool .state.ok { color:var(--good); } .tool .state.bad { color:var(--bad); }
+  .tool .actions { display:flex; gap:8px; margin-top:8px; }
+  #empty { text-align:center; color:var(--dim); margin-top:18vh; }
+  form { max-width:860px; width:100%; margin:0 auto; padding:12px 20px 20px; display:flex; gap:10px; align-items:flex-end; }
+  #input { flex:1; resize:none; padding:10px 12px; max-height:200px; min-height:44px; }
+  @media (max-width:760px){ aside{display:none;} }
+  ::selection { background:#7a1522; color:#fff; }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:#3a1a20; border-radius:6px; } ::-webkit-scrollbar-thumb:hover { background:#6b1f2a; }
+  input[type=checkbox] { accent-color:var(--accent); }
+  select:focus, textarea:focus, input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 2px rgba(229,40,60,.2); }
+</style>
+</head>
+<body>
+<aside>
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#e5283c" d="M2 26 5 8l5 7 3-9 3 9 3-9 3 9 5-7 3 18-6-4-5 4-5-4-5 4z"/><circle cx="9.5" cy="19" r="1.3" fill="#08080a"/><circle cx="16" cy="19" r="1.3" fill="#08080a"/><circle cx="22.5" cy="19" r="1.3" fill="#08080a"/></svg><div>CERBERUS<small>local · private · yours</small></div></h1>
+  <div id="chats"></div>
+  <div class="foot"><button id="newChat" class="primary">+ New chat</button><button id="export">Export</button></div>
+</aside>
+<main>
+  <header>
+    <select id="model" title="Model"></select>
+    <label class="agentToggle" id="agentLabel" title="Let the model call tools in the workspace folder"><input type="checkbox" id="agent"> Agent mode</label>
+    <label class="agentToggle docsToggle" id="docsLabel" title="Answer using your indexed documents (needs an embedding model)"><input type="checkbox" id="docs"> Docs</label>
+    <select id="profile" title="Which bot agent to use when Agent mode is on"></select>
+    <button id="tasksBtn" title="Run bot agents in the background">Tasks</button>
+    <button id="gear">Settings</button>
+    <button id="refresh" title="Reload model list">↻</button>
+    <span id="status" class="off">checking…</span>
+  </header>
+  <div id="tasks">
+    <h3>Background tasks <small>give a bot a goal and let it work; it pauses here when it needs your OK</small></h3>
+    <div class="bar"><select id="taskAgent"></select><textarea id="taskGoal" placeholder="Goal, e.g. Read every file in docs/ and write a one-page summary to summary.md"></textarea><button id="taskRun" type="button" class="primary">Run in background</button></div>
+    <div id="taskMsg"></div>
+    <div id="schedBox">
+      <h3>Scheduled bots <small>run by themselves while Cerberus is open; unattended, so only a bot's "No ask" tools work (others are denied)</small></h3>
+      <div class="bar">
+        <select id="scAgent"></select>
+        <select id="scType"><option value="every">every N minutes</option><option value="daily">every day at</option><option value="watch">when files change in</option></select>
+        <input id="scEvery" type="number" min="1" value="60" title="minutes">
+        <input id="scAt" type="time" value="09:00" style="display:none">
+        <input id="scPath" type="text" placeholder="folder, e.g. docs" style="display:none">
+        <input id="scGoal" type="text" placeholder="Goal for the bot" style="flex:1;min-width:200px">
+        <button id="scAdd" type="button" class="primary">Add schedule</button>
+      </div>
+      <div id="scMsg" style="font-size:12px;color:var(--dim)"></div>
+      <div id="scList"></div>
+    </div>
+    <div id="taskList"></div>
+  </div>
+  <div id="settings">
+    <label>System prompt<textarea id="sys" placeholder="You are a helpful assistant."></textarea></label>
+    <label>Temperature<input id="temp" type="number" step="0.1" min="0" max="2" value="0.7"></label>
+    <label>Context (num_ctx)<input id="ctx" type="number" step="1024" min="1024" value="8192"></label>
+    <label>Max tokens (0 = no limit)<input id="maxtok" type="number" min="0" value="0"></label>
+    <label>Max agent steps<input id="steps" type="number" min="1" max="50" value="12"></label>
+    <label>Auto-approve file writes &amp; commands (never MCP tools)<span><input id="auto" type="checkbox"> <span style="color:var(--warn)">dangerous</span></span></label>
+    <label>Documents (text/markdown/code)
+      <span style="display:flex;gap:6px;align-items:center">
+        <button id="addDocs" type="button">Add files…</button>
+        <button id="indexDocs" type="button">Index docs</button>
+        <input id="docFiles" type="file" multiple hidden>
+      </span>
+      <span id="docInfo">not indexed</span>
+    </label>
+    <label>Passages per question<input id="topk" type="number" min="1" max="10" value="5"></label>
+    <div id="agentBox">
+      <h3>Bot agents <small>saved bots with their own instructions, tools and trust rules</small></h3>
+      <div class="bar"><select id="agSel"></select><button id="agNew" type="button">New bot</button><button id="agDel" type="button" class="danger">Delete</button></div>
+      <div class="grid">
+        <label>Name<input id="agName"></label>
+        <label>Model (blank = your default)<input id="agModel" placeholder="e.g. qwen3:8b"></label>
+        <label>Max steps<input id="agSteps" type="number" min="1" max="50" value="12"></label>
+      </div>
+      <label style="display:flex;flex-direction:column;font-size:12px;color:var(--dim);gap:4px">Instructions<textarea id="agPrompt" style="height:90px;padding:8px" placeholder="What is this bot for? How should it behave?"></textarea></label>
+      <div id="agTools"></div>
+      <div class="bar"><button id="agSave" type="button" class="primary">Save bots</button><span id="agMsg">"Allowed" = the bot may use the tool. "No ask" = it may use it without asking you (background tasks pause for approval on everything else).</span></div>
+    </div>
+    <div id="mcpBox">
+      <h3>MCP tool servers <small>plug existing tool servers into agent mode (needs Agent mode on)</small></h3>
+      <div id="mcpStatus"><span style="color:var(--dim)">none configured</span></div>
+      <textarea id="mcpCfg" spellcheck="false" placeholder='{ "mcpServers": { } }'></textarea>
+      <div class="bar">
+        <select id="mcpPreset"><option value="">Add an example server…</option><option>filesystem</option><option>memory</option><option>sequential-thinking</option><option>fetch</option><option>everything</option></select>
+        <button id="mcpSave" type="button" class="primary">Save &amp; reload servers</button>
+        <span id="mcpMsg"></span>
+      </div>
+      <div style="font-size:12px;color:var(--dim)">MCP tools always ask for approval unless you list them in that server's <code>"autoApprove": ["tool_name"]</code>. Servers started with <code>npx</code> download once, then work offline.</div>
+    </div>
+    <div id="wsinfo"></div>
+  </div>
+  <div id="log"></div>
+  <form id="form">
+    <textarea id="input" rows="1" placeholder="Message… (Enter to send, Shift+Enter for newline)"></textarea>
+    <button id="send" class="primary" type="submit">Send</button>
+  </form>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const TOKEN = document.querySelector('meta[name="panel-token"]').content;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
+};
+let chats = store.get("chats", []);
+let cur = store.get("cur", null);
+let settings = Object.assign({ model: "", sys: "", temp: 0.7, ctx: 8192, maxtok: 0, agent: false, steps: 12, auto: false, docs: false, topk: 5 }, store.get("settings", {}));
+let agentList = [], abort = null, pendingResolve = null, toolDefs = [], defaultModel = "", workspacePath = "", mcpPoll = null;
+
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+function md(src) {
+  const blocks = [];
+  let t = esc(src).replace(/```(\w*)\n?([\s\S]*?)(```|$)/g, (_, lang, code) => {
+    blocks.push(`<pre><button class="copy" type="button">Copy</button><code>${code.replace(/\n$/, "")}</code></pre>`);
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+  t = t.replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+  t = t.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]).replace(/<p>(<pre>[\s\S]*?<\/pre>)<\/p>/g, "$1");
+}
+
+function newChat() {
+  const c = { id: Date.now().toString(36), title: "New chat", messages: [] };
+  chats.unshift(c); cur = c.id; save(); render();
+}
+const active = () => chats.find((c) => c.id === cur);
+function save() { store.set("chats", chats); store.set("cur", cur); store.set("settings", settings); }
+
+function renderChats() {
+  $("chats").innerHTML = "";
+  for (const c of chats) {
+    const d = document.createElement("div");
+    d.className = "chat" + (c.id === cur ? " active" : "");
+    d.innerHTML = `<span class="t"></span><span class="x" title="Delete">✕</span>`;
+    d.querySelector(".t").textContent = c.title;
+    d.onclick = () => { cur = c.id; save(); render(); };
+    d.querySelector(".x").onclick = (e) => {
+      e.stopPropagation(); chats = chats.filter((x) => x.id !== c.id);
+      if (cur === c.id) cur = chats[0]?.id ?? null;
+      save(); render();
+    };
+    $("chats").appendChild(d);
+  }
+}
+
+const fmtArgs = (a) => Object.entries(a || {}).map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 200)}`).join(", ");
+
+function msgEl(m) {
+  const d = document.createElement("div");
+  d.className = "msg " + m.role;
+  const who = m.role === "user" ? "You" : m.role === "tool" ? "Tool" : (m.model || "Assistant");
+  d.innerHTML = `<div class="who">${esc(who)}</div><div class="body"></div><div class="stats"></div>`;
+  fillMsg(d, m);
+  return d;
+}
+function fillMsg(d, m) {
+  const b = d.querySelector(".body");
+  if (m.role === "user") b.textContent = m.content;
+  else if (m.role === "tool") {
+    const st = m.status === "pending" && !pendingResolve ? "interrupted" : m.status;
+    const cls = st === "ok" ? "ok" : st === "pending" ? "" : "bad";
+    const label = { ok: "done", error: "error", denied: "denied", interrupted: "not run", pending: "waiting for approval" }[st] || st;
+    b.innerHTML = `<div class="tool"><div class="head">${esc(m.tool_name)}(${esc(fmtArgs(m.args))})</div>` +
+      (m.tool_name === "write_file" && m.args?.content != null ? `<pre>${esc(String(m.args.content).slice(0, 4000))}</pre>` : "") +
+      (m.tool_name === "edit_file" && m.args?.old_text != null ? `<div class="diff"><span class="del">- ${esc(String(m.args.old_text).slice(0, 3000)).replace(/\n/g, "\n  ")}</span><span class="add">+ ${esc(String(m.args.new_text ?? "").slice(0, 3000)).replace(/\n/g, "\n  ")}</span></div>` : "") +
+      (m.content ? `<pre>${esc(m.content)}</pre>` : "") +
+      `<div class="state ${cls}">${label}</div></div>`;
+  } else {
+    b.innerHTML = (m.thinking ? `<div class="think">${esc(m.thinking)}</div>` : "") + md(m.content || "") +
+      (m.tool_calls?.length ? `<div class="calls">${m.tool_calls.map((t) => `→ ${esc(t.function.name)}(${esc(fmtArgs(t.function.arguments))})`).join("<br>")}</div>` : "") +
+      (m.sources?.length ? `<div class="sources">Sources: ${m.sources.map((s) => esc(s.file) + " (" + s.score.toFixed(2) + ")").join(", ")}</div>` : "") +
+      (m.error ? `<p class="err">${esc(m.error)}</p>` : "");
+  }
+  d.querySelector(".stats").textContent = m.stats || "";
+}
+
+function renderLog() {
+  const log = $("log"); log.innerHTML = "";
+  const c = active();
+  if (!c || !c.messages.length) { log.innerHTML = `<div id="empty">Cerberus stands guard.<br>Everything here runs on your machine. Pick a model and say something.</div>`; return; }
+  c.messages.forEach((m) => log.appendChild(msgEl(m)));
+  log.scrollTop = log.scrollHeight;
+}
+function render() { renderChats(); renderLog(); }
+
+async function loadModels() {
+  const sel = $("model");
+  try {
+    const r = await fetch("/api/tags"); const j = await r.json();
+    const names = (j.models || []).map((m) => m.name).filter((n) => !/embed/i.test(n)); // embedding models can't chat
+    sel.innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join("") || `<option value="">no models — run: ollama pull qwen3:8b</option>`;
+    const pref = names.find((n) => n === defaultModel || n === defaultModel + ":latest");
+    if (names.includes(settings.model)) sel.value = settings.model;
+    else { if (pref) sel.value = pref; settings.model = sel.value; }
+    $("status").className = "ok"; $("status").textContent = `Ollama online · ${names.length} model${names.length === 1 ? "" : "s"}`;
+  } catch {
+    $("status").className = "off"; $("status").textContent = "Ollama offline";
+    sel.innerHTML = `<option value="">(offline)</option>`;
+  }
+}
+const curAgent = () => (settings.agent ? agentList.find((a) => a.id === settings.profile) : null);
+const activeTools = () => { const a = curAgent(); return a ? toolDefs.filter((d) => a.tools.includes("*") || a.tools.includes(d.name)) : toolDefs; };
+const trusted = (name) => { const a = curAgent(); return !!a && (a.trust.includes("*") || a.trust.includes(name)); };
+async function loadTools() {
+  try {
+    const r = await fetch("/panel/tools", { headers: { "x-panel-token": TOKEN } });
+    const j = await r.json();
+    toolDefs = j.tools; defaultModel = j.defaultModel || ""; workspacePath = j.workspace; $("wsinfo").textContent = "Workspace: " + j.workspace;
+  } catch { toolDefs = []; $("wsinfo").textContent = "Tools unavailable"; }
+}
+
+// ---- one streamed model call; returns when the stream ends ----
+async function streamOnce(c, reply, el, ragCtx) {
+  const msgs = [];
+  let sys = settings.sys.trim();
+  if (ragCtx) sys = (sys ? sys + "\n\n" : "") + "Answer using the document excerpts below when they are relevant. Cite the file name for facts you take from them. If the excerpts do not contain the answer, say so instead of guessing.\n\n" + ragCtx;
+  if (settings.agent) sys = (sys ? sys + "\n\n" : "") + (curAgent()?.prompt ? curAgent().prompt + "\n\n" : "") + "You are an agent with tools that act inside a workspace folder. Use relative paths. Call tools to inspect files before changing them. When the task is done, reply with a short summary and no tool call.";
+  if (sys) msgs.push({ role: "system", content: sys });
+  for (const m of c.messages) {
+    if (m === reply) break;
+    if (m.role === "tool") { if (m.status !== "pending") msgs.push({ role: "tool", tool_name: m.tool_name, content: m.content || "" }); }
+    else if (m.role === "assistant") { if (m.content || m.tool_calls?.length) { const o = { role: "assistant", content: m.content || "" }; if (m.tool_calls?.length) o.tool_calls = m.tool_calls; msgs.push(o); } }
+    else msgs.push({ role: "user", content: m.content });
+  }
+  const options = { temperature: settings.temp, num_ctx: settings.ctx };
+  if (settings.maxtok > 0) options.num_predict = settings.maxtok;
+  const body = { model: curAgent()?.model || settings.model, messages: msgs, stream: true, options };
+  if (settings.agent && activeTools().length) body.tools = activeTools().map((t) => t.schema);
+  const r = await fetch("/api/chat", { method: "POST", signal: abort.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i; while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line) continue;
+      const j = JSON.parse(line);
+      if (j.error) throw new Error(j.error);
+      if (j.message?.content) reply.content += j.message.content;
+      if (j.message?.thinking) reply.thinking += j.message.thinking;
+      if (j.message?.tool_calls?.length) reply.tool_calls = (reply.tool_calls || []).concat(j.message.tool_calls);
+      if (j.done && j.eval_count) reply.stats = `${j.eval_count} tokens · ${(j.eval_count / (j.eval_duration / 1e9)).toFixed(1)} tok/s`;
+      fillMsg(el, reply); $("log").scrollTop = $("log").scrollHeight;
+    }
+  }
+}
+
+function askApproval(el, tm) {
+  const box = document.createElement("div");
+  box.className = "actions";
+  box.innerHTML = `<button class="primary" type="button">Allow</button><button class="danger" type="button">Deny</button>`;
+  return new Promise((resolve) => {
+    pendingResolve = (v) => { pendingResolve = null; box.remove(); resolve(v); };
+    fillMsg(el, tm); // shows "waiting for approval" now that a resolver exists
+    el.querySelector(".tool").appendChild(box);
+    box.children[0].onclick = () => pendingResolve(true);
+    box.children[1].onclick = () => pendingResolve(false);
+  });
+}
+
+async function runToolCall(c, call) {
+  const name = call.function.name, args = call.function.arguments || {};
+  const def = activeTools().find((t) => t.name === name);
+  const tm = { role: "tool", tool_name: name, args, content: "", status: "pending" };
+  c.messages.push(tm);
+  const el = msgEl(tm); $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight;
+  if (!def) { tm.status = "error"; tm.content = `Unknown tool or not allowed for this bot: ${name}`; fillMsg(el, tm); return; }
+  if (def.approval && !(settings.auto && def.source === "builtin") && !trusted(name)) {
+    const ok = await askApproval(el, tm);
+    if (!ok) { tm.status = "denied"; tm.content = "The user denied this tool call."; fillMsg(el, tm); save(); return; }
+  }
+  try {
+    const r = await fetch("/panel/run", { method: "POST", signal: abort.signal, headers: { "content-type": "application/json", "x-panel-token": TOKEN }, body: JSON.stringify({ name, args }) });
+    const j = await r.json();
+    if (j.error) { tm.status = "error"; tm.content = "Error: " + j.error; } else { tm.status = "ok"; tm.content = j.result; }
+  } catch (e) {
+    if (e.name === "AbortError") { tm.status = "denied"; tm.content = "Cancelled."; } else { tm.status = "error"; tm.content = "Error: " + e.message; }
+  }
+  fillMsg(el, tm); save();
+}
+
+async function send(text) {
+  const c = active() || (newChat(), active());
+  if (!settings.model) { alert("No model selected. Is Ollama running and a model pulled?"); return; }
+  c.messages.push({ role: "user", content: text });
+  if (c.title === "New chat") c.title = text.slice(0, 40);
+  save(); render();
+  abort = new AbortController();
+  $("send").textContent = "Stop";
+  try {
+    let ragCtx = "", ragSources = [], ragError = "";
+    if (settings.docs) {
+      try {
+        const r = await fetch("/panel/docs/search", { method: "POST", signal: abort.signal, headers: { "content-type": "application/json", "x-panel-token": TOKEN }, body: JSON.stringify({ query: text, k: settings.topk }) });
+        const j = await r.json();
+        if (j.error) ragError = j.error;
+        else {
+          const hits = j.results.filter((h) => h.score > 0.3);
+          ragCtx = hits.map((h, i) => `[${i + 1}] ${h.file}\n${h.text}`).join("\n\n---\n\n");
+          ragSources = hits.map((h) => ({ file: h.file, score: h.score }));
+        }
+      } catch (e) { if (e.name === "AbortError") throw e; ragError = e.message; }
+    }
+    const maxSteps = settings.agent ? Math.max(1, settings.steps) : 1;
+    for (let step = 0; step < maxSteps; step++) {
+      const reply = { role: "assistant", content: "", thinking: "", model: settings.model };
+      if (step === 0) { reply.sources = ragSources; if (ragError) reply.error = "Docs search failed: " + ragError; }
+      c.messages.push(reply);
+      const el = msgEl(reply); $("log").appendChild(el);
+      try { await streamOnce(c, reply, el, ragCtx); }
+      catch (e) {
+        if (e.name === "AbortError") reply.stats = "stopped"; else reply.error = e.message + (/tool/i.test(e.message) ? " (this model may not support tools; try qwen3 or llama3.1)" : "");
+        fillMsg(el, reply); save();
+        throw e;
+      }
+      fillMsg(el, reply); save();
+      if (!reply.tool_calls?.length) break;
+      for (const call of reply.tool_calls) await runToolCall(c, call);
+      if (step === maxSteps - 1) {
+        const note = { role: "assistant", content: "", model: settings.model, error: `Stopped after ${maxSteps} agent steps (raise the limit in Settings).` };
+        c.messages.push(note); $("log").appendChild(msgEl(note));
+      }
+    }
+  } catch (e) { /* already shown on the message */ }
+  finally {
+    if (pendingResolve) pendingResolve(false);
+    abort = null; $("send").textContent = "Send"; save();
+  }
+}
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  if (abort) { abort.abort(); if (pendingResolve) pendingResolve(false); return; }
+  const t = $("input").value.trim(); if (!t) return;
+  $("input").value = ""; $("input").style.height = "auto"; send(t);
+};
+$("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } });
+$("input").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 200) + "px"; });
+$("log").addEventListener("click", (e) => {
+  if (e.target.classList.contains("copy")) { navigator.clipboard.writeText(e.target.parentElement.querySelector("code").textContent); e.target.textContent = "Copied"; setTimeout(() => (e.target.textContent = "Copy"), 1200); }
+});
+$("newChat").onclick = newChat;
+$("gear").onclick = () => $("settings").classList.toggle("open");
+$("refresh").onclick = () => { loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); };
+$("model").onchange = (e) => { settings.model = e.target.value; save(); };
+for (const [id, key, num] of [["sys", "sys", false], ["temp", "temp", true], ["ctx", "ctx", true], ["maxtok", "maxtok", true], ["steps", "steps", true]]) {
+  $(id).value = settings[key];
+  $(id).oninput = (e) => { settings[key] = num ? Number(e.target.value) : e.target.value; save(); };
+}
+const syncAgent = () => { $("agent").checked = settings.agent; $("agentLabel").classList.toggle("on", settings.agent); };
+$("agent").onchange = (e) => { settings.agent = e.target.checked; syncAgent(); save(); };
+const syncDocs = () => { $("docs").checked = settings.docs; $("docsLabel").classList.toggle("on", settings.docs); };
+$("docs").onchange = (e) => { settings.docs = e.target.checked; syncDocs(); save(); };
+$("topk").value = settings.topk;
+$("topk").oninput = (e) => { settings.topk = Math.min(10, Math.max(1, Number(e.target.value) || 5)); save(); };
+const panelFetch = (url, body) => fetch(url, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", "x-panel-token": TOKEN }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+async function loadDocInfo() {
+  try {
+    const j = await panelFetch("/panel/docs/list");
+    $("docInfo").textContent = j.chunks ? `${j.files} files · ${j.chunks} chunks indexed (${j.model})` : "not indexed";
+  } catch { $("docInfo").textContent = "unavailable"; }
+}
+async function indexNow() {
+  $("docInfo").textContent = "indexing… (first run can take a while)";
+  $("indexDocs").disabled = true;
+  try {
+    const j = await panelFetch("/panel/docs/index", {});
+    $("docInfo").textContent = j.error ? "Error: " + j.error : `${j.files} files · ${j.chunks} chunks · ${j.embedded} updated, ${j.unchanged} unchanged`;
+  } catch (e) { $("docInfo").textContent = "Error: " + e.message; }
+  $("indexDocs").disabled = false;
+}
+$("indexDocs").onclick = indexNow;
+$("addDocs").onclick = () => $("docFiles").click();
+$("docFiles").onchange = async (e) => {
+  const errs = [];
+  for (const f of e.target.files) {
+    const j = await panelFetch("/panel/upload", { name: f.name, content: await f.text() });
+    if (j.error) errs.push(j.error);
+  }
+  e.target.value = "";
+  if (errs.length) alert(errs.join("\n"));
+  await indexNow();
+};
+// ---- MCP servers ----
+const MCP_PRESETS = {
+  filesystem: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", workspacePath || "."] }),
+  memory: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] }),
+  "sequential-thinking": () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-sequential-thinking"] }),
+  fetch: () => ({ command: "uvx", args: ["mcp-server-fetch"] }),
+  everything: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-everything"] }),
+};
+function renderMcp(servers) {
+  const box = $("mcpStatus");
+  if (!servers.length) { box.innerHTML = '<span style="color:var(--dim)">none configured</span>'; return; }
+  box.innerHTML = servers.map((s) => {
+    const names = s.toolNames.slice(0, 12).join(", ") + (s.toolNames.length > 12 ? ", …" : "");
+    const detail = s.status === "ready" ? '<span class="tn">' + s.tools + " tools: " + esc(names) + "</span>"
+      : s.status === "starting" ? '<span class="tn">starting (the first run of an npx server downloads it)…</span>'
+      : s.status === "disabled" ? '<span class="tn">disabled</span>' : "";
+    const why = s.status === "error" ? '<div class="why">' + esc(s.error + (s.stderr.length ? "\n" + s.stderr.join("\n") : "")) + "</div>" : "";
+    return '<div><div class="row"><span class="dot ' + s.status + '"></span><b>' + esc(s.name) + "</b>" + detail + "</div>" + why + "</div>";
+  }).join("");
+}
+async function pollMcp() {
+  clearTimeout(mcpPoll);
+  try {
+    const j = await panelFetch("/panel/mcp/status");
+    renderMcp(j.servers);
+    if (j.servers.some((s) => s.status === "starting")) mcpPoll = setTimeout(pollMcp, 1500);
+    else loadTools();   // servers settled: refresh the agent's tool list
+  } catch {}
+}
+async function loadMcpConfig() { try { $("mcpCfg").value = (await panelFetch("/panel/mcp/config")).text || ""; } catch {} }
+$("mcpSave").onclick = async () => {
+  $("mcpMsg").textContent = "saving…";
+  const j = await panelFetch("/panel/mcp/config", { text: $("mcpCfg").value });
+  if (j.error) { $("mcpMsg").style.color = "var(--bad)"; $("mcpMsg").textContent = "Not saved: " + j.error; return; }
+  $("mcpMsg").style.color = "var(--dim)"; $("mcpMsg").textContent = "saved; servers restarting";
+  renderMcp(j.servers); pollMcp();
+};
+$("mcpPreset").onchange = (e) => {
+  const name = e.target.value; e.target.value = ""; if (!name) return;
+  let cfg; try { cfg = $("mcpCfg").value.trim() ? JSON.parse($("mcpCfg").value) : {}; } catch { alert("Fix the JSON first, then add an example."); return; }
+  cfg.mcpServers = cfg.mcpServers || {};
+  if (cfg.mcpServers[name]) { alert(name + " is already in the list."); return; }
+  cfg.mcpServers[name] = MCP_PRESETS[name]();
+  $("mcpCfg").value = JSON.stringify(cfg, null, 2);
+  $("mcpMsg").style.color = "var(--dim)"; $("mcpMsg").textContent = "added; click Save & reload";
+};
+// ---- bot agents ----
+let editAg = null;
+function renderProfiles() {
+  setTimeout(() => { if (typeof renderScheds === "function") renderScheds(); }, 0);
+  const opts = '<option value="">Default agent</option>' + agentList.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>").join("");
+  $("profile").innerHTML = opts; $("profile").value = agentList.some((a) => a.id === settings.profile) ? settings.profile : "";
+  $("taskAgent").innerHTML = agentList.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>").join("") || "<option value=''>(create a bot in Settings)</option>";
+  $("agSel").innerHTML = agentList.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>").join("");
+}
+function fillEditor(a) {
+  editAg = a ? JSON.parse(JSON.stringify(a)) : null;
+  $("agName").value = a ? a.name : ""; $("agModel").value = a ? a.model : ""; $("agSteps").value = a ? a.steps : 12; $("agPrompt").value = a ? a.prompt : "";
+  const all = a && a.tools.includes("*");
+  $("agTools").innerHTML = '<div class="h">Tool</div><div class="h">Allowed</div><div class="h">No ask</div>' + toolDefs.map((d, i) =>
+    '<div title="' + esc(d.schema.function.description) + '">' + esc(d.name) + (d.source !== "builtin" ? ' <span style="color:var(--dim)">(' + esc(d.source) + ")</span>" : "") + "</div>" +
+    '<div><input type="checkbox" data-k="tools" data-n="' + esc(d.name) + '"' + (a && (all || a.tools.includes(d.name)) ? " checked" : "") + "></div>" +
+    "<div>" + (d.approval ? '<input type="checkbox" data-k="trust" data-n="' + esc(d.name) + '"' + (a && (a.trust.includes("*") || a.trust.includes(d.name)) ? " checked" : "") + ">" : '<span style="color:var(--dim)" title="never asks">auto</span>') + "</div>").join("");
+}
+async function loadAgents() {
+  try { agentList = (await panelFetch("/panel/agents")).agents || []; } catch { agentList = []; }
+  renderProfiles(); fillEditor(agentList.find((a) => a.id === $("agSel").value) || agentList[0] || null); if (agentList[0]) $("agSel").value = (editAg || agentList[0]).id;
+}
+function readEditor() {
+  if (!editAg) return;
+  editAg.name = $("agName").value.trim(); editAg.model = $("agModel").value.trim(); editAg.steps = Number($("agSteps").value) || 12; editAg.prompt = $("agPrompt").value;
+  const pick = (k) => [...$("agTools").querySelectorAll('input[data-k="' + k + '"]:checked')].map((x) => x.dataset.n);
+  editAg.tools = pick("tools"); editAg.trust = pick("trust").filter((n) => editAg.tools.includes(n));
+  const i = agentList.findIndex((a) => a.id === editAg.id); if (i >= 0) agentList[i] = editAg; else agentList.push(editAg);
+}
+$("agSel").onchange = () => { readEditor(); fillEditor(agentList.find((a) => a.id === $("agSel").value)); };
+$("agNew").onclick = () => { readEditor(); const a = { id: "agent" + Date.now().toString(36), name: "New bot", prompt: "", model: "", tools: ["list_dir", "read_file", "search_files"], trust: ["list_dir", "read_file", "search_files"], steps: 12 }; agentList.push(a); renderProfiles(); $("agSel").value = a.id; fillEditor(a); };
+$("agDel").onclick = () => { if (!editAg || !confirm('Delete bot "' + editAg.name + '"?')) return; agentList = agentList.filter((a) => a.id !== editAg.id); renderProfiles(); fillEditor(agentList[0] || null); if (agentList[0]) $("agSel").value = agentList[0].id; };
+$("agSave").onclick = async () => {
+  readEditor();
+  if (agentList.some((a) => !a.name)) { $("agMsg").style.color = "var(--bad)"; $("agMsg").textContent = "Every bot needs a name."; return; }
+  const j = await panelFetch("/panel/agents", { agents: agentList });
+  if (j.error) { $("agMsg").style.color = "var(--bad)"; $("agMsg").textContent = "Not saved: " + j.error; return; }
+  agentList = j.agents; renderProfiles(); $("agMsg").style.color = "var(--good)"; $("agMsg").textContent = "Saved.";
+  if (editAg) $("agSel").value = editAg.id;
+};
+$("profile").onchange = (e) => { settings.profile = e.target.value; save(); };
+
+// ---- background tasks ----
+let taskPoll = null, openLogs = new Set();
+function renderTasks(tasks) {
+  $("taskList").innerHTML = tasks.length ? tasks.map((t) => {
+    const lines = t.log.map((l) => (l.kind === "assistant" ? "· " : l.kind === "tool" ? "✔ " : l.kind === "ask" ? "? " : l.kind === "denied" ? "✘ denied " : l.kind === "error" ? "! " : "  ") + l.text + (l.result ? "\n    → " + l.result.slice(0, 200).replace(/\n/g, " ") : "")).join("\n");
+    const ask = t.pending ? '<div class="ask">Wants to run <b>' + esc(t.pending.name) + "</b> <code>" + esc(JSON.stringify(t.pending.args).slice(0, 300)) + '</code><button class="primary" data-a="allow" data-id="' + t.id + '">Allow</button><button class="danger" data-a="deny" data-id="' + t.id + '">Deny</button></div>' : "";
+    const live = t.status === "running" || t.status === "waiting";
+    return '<div class="task"><div class="top"><span class="badge ' + t.status + '">' + t.status + "</span><b>" + esc(t.agent) + '</b>' + (t.via ? '<span style="color:var(--dim);font-size:11px">(scheduled)</span>' : "") + '<span class="goal">' + esc(t.goal) + "</span><span style=\"color:var(--dim);font-size:12px\">" + esc(t.model) + "</span>" + (live ? '<button class="danger" data-a="cancel" data-id="' + t.id + '">Cancel</button>' : "") + "</div>" + ask +
+      (t.result ? '<div class="res">' + esc(t.result) + "</div>" : "") + '<details data-id="' + t.id + '"' + (openLogs.has(t.id) ? " open" : "") + '><summary style="color:var(--dim);font-size:12px;cursor:pointer">Activity (' + t.log.length + ')</summary><div class="lg">' + esc(lines) + "</div></details></div>";
+  }).join("") : '<span style="color:var(--dim)">No tasks yet.</span>';
+}
+async function pollTasks() {
+  clearTimeout(taskPoll);
+  try {
+    const j = await panelFetch("/panel/tasks"); renderTasks(j.tasks);
+    const waiting = j.tasks.filter((t) => t.status === "waiting").length;
+    $("tasksBtn").textContent = waiting ? "Tasks (" + waiting + " waiting)" : "Tasks";
+    $("tasksBtn").style.borderColor = waiting ? "var(--accent)" : "";
+    if ($("tasks").classList.contains("open") || j.tasks.some((t) => t.status === "running" || t.status === "waiting")) taskPoll = setTimeout(pollTasks, 2000);
+  } catch { taskPoll = setTimeout(pollTasks, 5000); }
+}
+$("tasksBtn").onclick = () => { $("tasks").classList.toggle("open"); pollTasks(); };
+$("taskRun").onclick = async () => {
+  const j = await panelFetch("/panel/tasks/start", { agentId: $("taskAgent").value, goal: $("taskGoal").value, model: settings.model });
+  if (j.error) { $("taskMsg").style.color = "var(--bad)"; $("taskMsg").textContent = j.error; return; }
+  $("taskMsg").textContent = ""; $("taskGoal").value = ""; pollTasks();
+};
+$("taskList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const a = b.dataset.a;
+  await panelFetch(a === "cancel" ? "/panel/tasks/cancel" : "/panel/tasks/answer", a === "cancel" ? { id: b.dataset.id } : { id: b.dataset.id, allow: a === "allow" });
+  pollTasks();
+});
+$("taskList").addEventListener("toggle", (e) => { const d = e.target; if (d.dataset && d.dataset.id) d.open ? openLogs.add(d.dataset.id) : openLogs.delete(d.dataset.id); }, true);
+// ---- schedules ----
+let schedList = [];
+const sName = (id) => (agentList.find((a) => a.id === id) || {}).name || "(missing bot)";
+const sWhen = (s) => (s.type === "every" ? "every " + s.every + " min" : s.type === "daily" ? "daily at " + s.at : 'when files change in "' + (s.path || ".") + '"');
+function renderScheds() {
+  $("scAgent").innerHTML = agentList.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>").join("");
+  $("scList").innerHTML = schedList.length ? schedList.map((s) => '<div class="row"><input type="checkbox" data-s="toggle" data-id="' + s.id + '"' + (s.enabled ? " checked" : "") + ' title="enabled"><b>' + esc(sName(s.agentId)) + '</b><span>' + esc(sWhen(s)) + '</span><span class="g">' + esc(s.goal) + '</span><span class="m">' + (s.last ? "last run " + new Date(s.last).toLocaleString() : "not run yet") + '</span><button type="button" data-s="run" data-id="' + s.id + '">Run now</button><button type="button" class="danger" data-s="del" data-id="' + s.id + '">Delete</button></div>').join("") : '<span style="color:var(--dim)">No schedules yet.</span>';
+}
+async function loadScheds() { try { schedList = (await panelFetch("/panel/schedules")).schedules || []; } catch { schedList = []; } renderScheds(); }
+async function saveScheds(list) {
+  const j = await panelFetch("/panel/schedules", { schedules: list });
+  if (j.error) { $("scMsg").style.color = "var(--bad)"; $("scMsg").textContent = j.error; return false; }
+  schedList = j.schedules; $("scMsg").textContent = ""; renderScheds(); return true;
+}
+const syncScType = () => { const v = $("scType").value; $("scEvery").style.display = v === "every" ? "" : "none"; $("scAt").style.display = v === "daily" ? "" : "none"; $("scPath").style.display = v === "watch" ? "" : "none"; };
+$("scType").onchange = syncScType;
+$("scAdd").onclick = async () => {
+  const s = { agentId: $("scAgent").value, goal: $("scGoal").value.trim(), type: $("scType").value, every: Number($("scEvery").value) || 60, at: $("scAt").value || "09:00", path: $("scPath").value.trim(), enabled: true };
+  if (await saveScheds(schedList.concat([s]))) $("scGoal").value = "";
+};
+$("scList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-s]"); if (!b) return; const id = b.dataset.id;
+  if (b.dataset.s === "del") { if (confirm("Delete this schedule?")) await saveScheds(schedList.filter((s) => s.id !== id)); }
+  else if (b.dataset.s === "run") { const j = await panelFetch("/panel/schedules/run", { id }); $("scMsg").style.color = j.error ? "var(--bad)" : "var(--dim)"; $("scMsg").textContent = j.error || "started; see the task list below"; pollTasks(); setTimeout(loadScheds, 800); }
+});
+$("scList").addEventListener("change", async (e) => { const c = e.target; if (c.dataset.s === "toggle") await saveScheds(schedList.map((s) => (s.id === c.dataset.id ? Object.assign({}, s, { enabled: c.checked }) : s))); });
+$("auto").checked = settings.auto;
+$("auto").onchange = (e) => {
+  if (e.target.checked && !confirm("Auto-approve lets the model write files and run commands without asking. Enable?")) { e.target.checked = false; return; }
+  settings.auto = e.target.checked; save();
+};
+$("export").onclick = () => {
+  const c = active(); if (!c) return;
+  const txt = c.messages.map((m) => `## ${m.role}${m.tool_name ? " · " + m.tool_name : ""}\n\n${m.content || ""}\n`).join("\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/markdown" }));
+  a.download = c.title.replace(/[^\w-]+/g, "_") + ".md"; a.click();
+};
+
+if (!active()) cur = chats[0]?.id ?? null;
+syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadScheds(); syncScType(); pollTasks();
+</script>
+</body>
+</html>

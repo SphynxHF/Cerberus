@@ -1,0 +1,52 @@
+# Cerberus
+
+A private AI assistant that runs entirely on your own Windows PC: chat, agent mode with tools, document Q&A, MCP tool servers, saved bot agents, background tasks and scheduled bots. No accounts, no API keys, no cloud. After setup it works offline.
+
+Built on [Ollama](https://ollama.com) with a small dependency-free Node.js server and a single-page web UI.
+
+## Install (Windows 10/11)
+
+1. Download **`Cerberus-Setup.exe`** from the [latest release](../../releases/latest).
+2. Run it and pick an install folder (default `C:\Users\<you>\Cerberus`).
+3. The Cerberus Setup window installs Node.js and Ollama (via winget) and downloads a chat model sized for your GPU, then makes a desktop shortcut.
+4. Open **Cerberus** from the shortcut. It starts in your browser at `http://localhost:3030`.
+
+The exe is unsigned, so Windows SmartScreen shows "More info" then "Run anyway". You can read every script in this repo, or use `Cerberus.zip` from the release and run `Setup.bat` yourself.
+
+Needs: Windows with winget (built into current Windows 11/10), about 10 GB free disk, and ideally an NVIDIA GPU with 6 GB or more of VRAM (CPU-only works with a small model, slowly).
+
+## What it does
+
+| Feature | How |
+|---|---|
+| Chat | Streaming chat with any installed Ollama model; history stays in your browser |
+| Documents | Settings, Add files, then tick **Docs** to ask questions about them (local embeddings) |
+| Agent mode | The model can list/read/search/write/edit files and run commands in a workspace folder; risky tools ask Allow/Deny each time |
+| MCP | Settings, MCP tool servers: plug in existing MCP servers; their tools always ask unless you list them in `autoApprove` |
+| Bot agents | Saved bots with their own instructions, model, allowed tools and "no ask" tools |
+| Tasks | Give a bot a goal and it works in the background, pausing for your approval when needed |
+| Schedules | Run a bot every N minutes, daily, or when files in a folder change. Unattended, so only "no ask" tools work |
+
+## Safety
+
+- The server only listens on `127.0.0.1`, checks the Host header, and requires a per-start random token for tool endpoints.
+- File tools are confined to the `workspace` folder. `run_command` is **not** confined: it runs PowerShell as you, so it asks for approval every time unless you turn on auto-approve.
+- MCP servers are programs that run on your PC. Only add ones you trust.
+- Scheduled bots run with nobody watching, so they can only use tools you explicitly marked "No ask".
+
+## Build from source
+
+```powershell
+git clone <this repo>
+cd offlineCerberus
+powershell -ExecutionPolicy Bypass -File cerberus\build-exe.ps1
+```
+
+This produces `Cerberus.zip` and `Cerberus-Setup.exe` in the repo root. It needs only Windows (the C# compiler that ships with .NET Framework). To run without installing: `node cerberus\server.js` (Node 18+, Ollama running).
+
+Pushing a tag like `v1.0.0` builds the installer on GitHub Actions and attaches it to the release.
+
+## Docs
+
+- [`cerberus/README.txt`](cerberus/README.txt): the user guide that ships in the package
+- [`offline-llm-setup.md`](offline-llm-setup.md): links for setting up offline LLMs and agents in general

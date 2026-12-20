@@ -1,0 +1,10 @@
+# build output
+*.exe
+*.zip
+# per-user data created at runtime
+cerberus/config.json
+cerberus/mcp.json
+cerberus/agents.json
+cerberus/schedules.json
+cerberus/workspace/
+node_modules/

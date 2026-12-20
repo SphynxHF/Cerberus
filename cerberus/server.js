@@ -1,0 +1,302 @@
+// Cerberus server. No dependencies. Node 18+.
+// Serves public/index.html, proxies /api/* to Ollama, and runs agent tools inside a workspace folder.
+//   node server.js
+//   WORKSPACE=C:\path\to\folder PORT=3030 OLLAMA_URL=http://127.0.0.1:11434 node server.js
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { exec } = require("child_process");
+const { createMcp } = require("./mcp");
+const { createAgents } = require("./agents");
+
+let CONFIG = {}; // written by install.ps1: { model, embedModel }
+try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8").replace(/^\uFEFF/, "")); } catch {}
+const PORT = Number(process.env.PORT || 3030);
+const HOST = "127.0.0.1"; // localhost only, on purpose: tools can write files and run commands
+const OLLAMA = new URL(process.env.OLLAMA_URL || "http://127.0.0.1:11434");
+const PUBLIC = path.join(__dirname, "public");
+const ROOT = path.resolve(process.env.WORKSPACE || path.join(__dirname, "workspace"));
+fs.mkdirSync(ROOT, { recursive: true });
+const TOKEN = crypto.randomBytes(24).toString("hex"); // new every start; page gets it, other sites can't
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+
+// ---------- tools ----------
+const safe = (p = ".") => {
+  const full = path.resolve(ROOT, String(p));
+  const rel = path.relative(ROOT, full);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("Path is outside the workspace");
+  return full;
+};
+const cap = (s, n = 12000) => (s.length > n ? s.slice(0, n) + `\n…[truncated ${s.length - n} chars]` : s);
+const SKIP = new Set(["node_modules", ".git"]);
+
+const TOOLS = {
+  list_dir: {
+    approval: false,
+    description: "List files and folders in a directory of the workspace. Paths are relative to the workspace root.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Directory, default '.'" } } },
+    run: async ({ path: p = "." }) => {
+      const ents = await fs.promises.readdir(safe(p), { withFileTypes: true });
+      return ents.map((e) => (e.isDirectory() ? e.name + "/" : e.name)).join("\n") || "(empty)";
+    },
+  },
+  read_file: {
+    approval: false,
+    description: "Read a text file from the workspace (first 12000 characters).",
+    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+    run: async ({ path: p }) => cap(await fs.promises.readFile(safe(p), "utf8")),
+  },
+  search_files: {
+    approval: false,
+    description: "Case-insensitive text search across files in the workspace. Returns file:line: text.",
+    parameters: { type: "object", properties: { query: { type: "string" }, path: { type: "string", description: "Folder to search, default '.'" } }, required: ["query"] },
+    run: async ({ query, path: p = "." }) => {
+      const q = String(query).toLowerCase(), out = [];
+      const walk = async (dir) => {
+        for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
+          if (out.length >= 60) return;
+          if (SKIP.has(e.name) || e.name.startsWith(".")) continue;
+          const f = path.join(dir, e.name);
+          if (e.isDirectory()) await walk(f);
+          else {
+            const st = await fs.promises.stat(f);
+            if (st.size > 1e6) continue;
+            const txt = await fs.promises.readFile(f, "utf8").catch(() => "");
+            if (txt.includes("\u0000")) continue;
+            txt.split("\n").forEach((l, i) => {
+              if (out.length < 60 && l.toLowerCase().includes(q)) out.push(`${path.relative(ROOT, f)}:${i + 1}: ${l.trim().slice(0, 200)}`);
+            });
+          }
+        }
+      };
+      await walk(safe(p));
+      return out.join("\n") || "No matches";
+    },
+  },
+  write_file: {
+    approval: true,
+    description: "Create or overwrite a text file in the workspace. Creates parent folders. Requires user approval.",
+    parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
+    run: async ({ path: p, content }) => {
+      const f = safe(p);
+      await fs.promises.mkdir(path.dirname(f), { recursive: true });
+      await fs.promises.writeFile(f, String(content ?? ""), "utf8");
+      return `Wrote ${Buffer.byteLength(String(content ?? ""))} bytes to ${path.relative(ROOT, f)}`;
+    },
+  },
+  edit_file: {
+    approval: true,
+    description: "Edit a file by replacing exact text. old_text must appear exactly once in the file (include enough surrounding lines to be unique). Prefer this over write_file for changes to existing files. Requires user approval.",
+    parameters: { type: "object", properties: { path: { type: "string" }, old_text: { type: "string" }, new_text: { type: "string", description: "Replacement; empty string deletes old_text" } }, required: ["path", "old_text", "new_text"] },
+    run: async ({ path: p, old_text, new_text }) => {
+      const f = safe(p);
+      const src = await fs.promises.readFile(f, "utf8");
+      const oldT = String(old_text ?? "");
+      if (!oldT) throw new Error("old_text is empty");
+      const n = src.split(oldT).length - 1;
+      if (n === 0) throw new Error("old_text not found. Read the file again and copy the text exactly (whitespace matters).");
+      if (n > 1) throw new Error(`old_text appears ${n} times; include more surrounding context so it is unique.`);
+      await fs.promises.writeFile(f, src.replace(oldT, () => String(new_text ?? "")), "utf8");
+      return `Edited ${path.relative(ROOT, f)} (1 replacement)`;
+    },
+  },
+  search_docs: {
+    approval: false,
+    description: "Semantic search over the indexed documents (files in the workspace, mainly the docs/ folder). Returns the most relevant passages with their file names. Use for questions about the user's notes and documents.",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    run: async ({ query }) => {
+      const res = await searchDocs(query, 5);
+      return res.map((r, i) => `[${i + 1}] ${r.file} (score ${r.score.toFixed(2)})\n${r.text}`).join("\n\n---\n\n") || "No relevant passages.";
+    },
+  },
+  run_command: {
+    approval: true,
+    description: `Run a shell command (${process.platform === "win32" ? "PowerShell" : "sh"}) with the workspace as the working directory. 30 second limit. Requires user approval.`,
+    parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+    run: ({ command }) =>
+      new Promise((resolve) => {
+        exec(String(command), { cwd: ROOT, timeout: 30000, maxBuffer: 1e6, shell: process.platform === "win32" ? "powershell.exe" : "/bin/sh" },
+          (err, stdout, stderr) => resolve(cap(`${stdout || ""}${stderr ? "\n[stderr]\n" + stderr : ""}${err ? `\n[exit: ${err.killed ? "timed out" : err.code}]` : ""}`.trim() || "(no output)")));
+      }),
+  },
+};
+
+// ---------- document Q&A (local embeddings via Ollama) ----------
+// Index = every text file in the workspace (upload puts files in workspace/docs). Stored in .panel-index.json.
+// Needs an embedding model:  ollama pull nomic-embed-text   (override with EMBED_MODEL)
+const EMBED_MODEL = process.env.EMBED_MODEL || CONFIG.embedModel || "nomic-embed-text";
+const INDEX_FILE = path.join(ROOT, ".panel-index.json");
+const TEXT_EXT = new Set([".txt", ".md", ".markdown", ".rst", ".json", ".csv", ".log", ".ini", ".cfg", ".yml", ".yaml", ".toml", ".xml", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".c", ".h", ".cpp", ".hpp", ".cs", ".sql", ".sh", ".ps1", ".bat", ".uproject", ".uplugin"]);
+let index = (() => { try { return JSON.parse(fs.readFileSync(INDEX_FILE, "utf8")); } catch { return { model: EMBED_MODEL, files: {} }; } })();
+
+const normVec = (v) => { const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1; return v.map((x) => +(x / n).toFixed(5)); };
+async function embed(texts, kind) {
+  const pre = /nomic/i.test(EMBED_MODEL) ? (kind === "query" ? "search_query: " : "search_document: ") : "";
+  let r;
+  try {
+    r = await fetch(new URL("/api/embed", OLLAMA), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: EMBED_MODEL, input: texts.map((t) => pre + t) }) });
+  } catch { throw new Error("Cannot reach Ollama at " + OLLAMA.origin); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.embeddings) throw new Error((j.error || `Embedding failed (${r.status})`) + `. Try: ollama pull ${EMBED_MODEL}`);
+  return j.embeddings.map(normVec);
+}
+function chunkText(text) {
+  const out = []; let cur = "";
+  const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ""; };
+  for (const para of text.split(/\n{2,}/)) {
+    if (para.length > 1200) { push(); for (let i = 0; i < para.length; i += 1000) out.push(para.slice(i, i + 1200).trim()); continue; }
+    if (cur.length + para.length > 900) push();
+    cur += (cur ? "\n\n" : "") + para;
+  }
+  push();
+  return out.filter(Boolean);
+}
+async function listTextFiles() {
+  const out = [];
+  const walk = async (dir) => {
+    for (const e of await fs.promises.readdir(dir, { withFileTypes: true })) {
+      if (SKIP.has(e.name) || e.name.startsWith(".")) continue;
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) await walk(f);
+      else if (TEXT_EXT.has(path.extname(e.name).toLowerCase())) {
+        const st = await fs.promises.stat(f);
+        if (st.size <= 2e6) out.push({ f, rel: path.relative(ROOT, f).replace(/\\/g, "/"), mtime: st.mtimeMs, size: st.size });
+      }
+    }
+  };
+  await walk(ROOT);
+  return out;
+}
+async function indexDocs() {
+  if (index.model !== EMBED_MODEL) index = { model: EMBED_MODEL, files: {} };
+  const files = await listTextFiles(), seen = new Set(); let embedded = 0, skipped = 0;
+  for (const { f, rel, mtime, size } of files) {
+    seen.add(rel);
+    const old = index.files[rel];
+    if (old && old.mtime === mtime && old.size === size) { skipped++; continue; }
+    const pieces = chunkText(await fs.promises.readFile(f, "utf8")), chunks = [];
+    for (let i = 0; i < pieces.length; i += 16) {
+      const batch = pieces.slice(i, i + 16);
+      const vecs = await embed(batch.map((t) => `${rel}\n${t}`), "doc");
+      batch.forEach((text, k) => chunks.push({ text, vec: vecs[k] }));
+    }
+    index.files[rel] = { mtime, size, chunks }; embedded++;
+  }
+  for (const rel of Object.keys(index.files)) if (!seen.has(rel)) delete index.files[rel];
+  await fs.promises.writeFile(INDEX_FILE, JSON.stringify(index));
+  return { ...docStatus(), embedded, unchanged: skipped };
+}
+function docStatus() {
+  const names = Object.keys(index.files);
+  return { model: EMBED_MODEL, files: names.length, chunks: names.reduce((n, k) => n + index.files[k].chunks.length, 0), names };
+}
+async function searchDocs(query, k = 5) {
+  if (!docStatus().chunks) throw new Error("No documents indexed yet. Click 'Index docs' in Settings (or add files to the docs folder first).");
+  const [q] = await embed([String(query)], "query");
+  const hits = [];
+  for (const [file, d] of Object.entries(index.files)) for (const c of d.chunks) {
+    let s = 0; for (let i = 0; i < q.length; i++) s += q[i] * c.vec[i];
+    hits.push({ file, text: c.text, score: s });
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, Math.min(Math.max(+k || 5, 1), 10));
+}
+
+// ---------- MCP servers (see mcp.js) ----------
+const mcp = createMcp({ configPath: process.env.MCP_CONFIG || path.join(__dirname, "mcp.json"), cwd: ROOT });
+const allToolDefs = () => Object.entries(TOOLS).map(([name, t]) => ({ name, approval: t.approval, source: "builtin", schema: { type: "function", function: { name, description: t.description, parameters: t.parameters } } })).concat(mcp.toolDefs());
+const execTool = async (name, args) => {
+  if (mcp.has(name)) return mcp.call(name, args);
+  const tool = TOOLS[name]; if (!tool) throw new Error(`Unknown tool: ${name}`);
+  return tool.run(args);
+};
+const bots = createAgents({ root: ROOT, schedFile: process.env.SCHEDULES_FILE || path.join(__dirname, "schedules.json"), file: process.env.AGENTS_FILE || path.join(__dirname, "agents.json"), ollamaOrigin: OLLAMA.origin, defaultModel: () => CONFIG.model || "", getToolDefs: allToolDefs, execTool });
+const stopMcp = () => { try { bots.cancelAll(); mcp.stopAll(); } catch {} };
+process.on("exit", stopMcp);
+process.on("SIGINT", () => { stopMcp(); process.exit(0); });
+process.on("SIGTERM", () => { stopMcp(); process.exit(0); });
+
+// ---------- http ----------
+const json = (res, code, obj) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+const readBody = (req) => new Promise((ok, no) => {
+  let b = ""; req.on("data", (d) => { b += d; if (b.length > 5e6) { no(new Error("too large")); req.destroy(); } });
+  req.on("end", () => { try { ok(b ? JSON.parse(b) : {}); } catch (e) { no(e); } });
+});
+
+http.createServer(async (req, res) => {
+  // Block DNS-rebinding / cross-site calls: only accept our own host name.
+  if (!ALLOWED_HOSTS.has(req.headers.host)) { res.writeHead(403); return res.end("Forbidden host"); }
+  const url = req.url.split("?")[0];
+
+  if (url.startsWith("/panel/")) {
+    if (req.headers["x-panel-token"] !== TOKEN) return json(res, 403, { error: "bad token" });
+    if (url === "/panel/tools") {
+      return json(res, 200, {
+        workspace: ROOT,
+        defaultModel: CONFIG.model || "",
+        embedModel: EMBED_MODEL,
+        tools: allToolDefs(),
+      });
+    }
+    if (url === "/panel/agents" && req.method === "GET") return json(res, 200, { agents: bots.load() });
+    if (url === "/panel/schedules" && req.method === "GET") return json(res, 200, { schedules: bots.loadScheds() });
+    if (url === "/panel/tasks" && req.method === "GET") return json(res, 200, { tasks: bots.list() });
+    if (url === "/panel/mcp/status") return json(res, 200, { servers: mcp.status() });
+    if (url === "/panel/mcp/config" && req.method === "GET") return json(res, 200, { text: mcp.readConfigText() });
+    if (url === "/panel/docs/list") return json(res, 200, docStatus());
+    if (req.method !== "POST") return json(res, 405, { error: "POST only" });
+    try {
+      const body = await readBody(req);
+      if (url === "/panel/docs/index") return json(res, 200, await indexDocs());
+      if (url === "/panel/docs/search") return json(res, 200, { results: await searchDocs(body.query, body.k) });
+      if (url === "/panel/upload") {
+        const name = path.basename(String(body.name || ""));
+        if (!TEXT_EXT.has(path.extname(name).toLowerCase())) return json(res, 200, { error: `Unsupported file type: ${name} (text files only; convert PDFs/Word to .txt or .md)` });
+        await fs.promises.mkdir(path.join(ROOT, "docs"), { recursive: true });
+        await fs.promises.writeFile(path.join(ROOT, "docs", name), String(body.content ?? ""), "utf8");
+        return json(res, 200, { saved: "docs/" + name });
+      }
+      if (url === "/panel/mcp/config") { mcp.writeConfigText(body.text); mcp.reload(); return json(res, 200, { servers: mcp.status() }); }
+      if (url === "/panel/agents") return json(res, 200, { agents: bots.save(body.agents) });
+      if (url === "/panel/schedules") return json(res, 200, { schedules: bots.saveScheds(body.schedules) });
+      if (url === "/panel/schedules/run") { bots.runSchedNow(body.id); return json(res, 200, { ok: true }); }
+      if (url === "/panel/tasks/start") return json(res, 200, { task: bots.start(body.agentId, body.goal, body.model) });
+      if (url === "/panel/tasks/answer") return json(res, 200, { task: bots.answer(body.id, body.allow) });
+      if (url === "/panel/tasks/cancel") return json(res, 200, { task: bots.cancel(body.id) });
+      if (url === "/panel/mcp/reload") { mcp.reload(); return json(res, 200, { servers: mcp.status() }); }
+      if (url !== "/panel/run") return json(res, 404, { error: "not found" });
+      const { name, args } = body;
+      const a = args && typeof args === "object" ? args : {};
+      if (mcp.has(name)) return json(res, 200, { result: await mcp.call(name, a) });
+      const tool = TOOLS[name];
+      if (!tool) return json(res, 404, { error: `Unknown tool: ${name}` });
+      const result = await tool.run(a);
+      return json(res, 200, { result });
+    } catch (e) { return json(res, 200, { error: e.message }); } // tool errors go back to the model as text
+  }
+
+  if (url.startsWith("/api/")) {
+    const proxy = http.request(
+      { host: OLLAMA.hostname, port: OLLAMA.port, path: req.url, method: req.method, headers: { ...req.headers, host: OLLAMA.host, origin: OLLAMA.origin } },
+      (up) => { res.writeHead(up.statusCode || 502, up.headers); up.pipe(res); }
+    );
+    proxy.on("error", () => json(res, 502, { error: "Cannot reach Ollama at " + OLLAMA.origin + ". Is it running?" }));
+    res.on("close", () => proxy.destroy()); // Stop button aborts generation upstream
+    req.pipe(proxy);
+    return;
+  }
+
+  const rel = url === "/" ? "index.html" : url.slice(1);
+  const file = path.normalize(path.join(PUBLIC, rel));
+  if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, "utf8", (err, data) => {
+    if (err) { res.writeHead(404); return res.end("Not found"); }
+    res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" });
+    res.end(data.replace("__PANEL_TOKEN__", TOKEN));
+  });
+}).listen(PORT, HOST, () => {
+  console.log(`Cerberus: http://localhost:${PORT}\n  Ollama:    ${OLLAMA.origin}\n  Workspace: ${ROOT}`);
+  mcp.reload();
+  bots.startScheduler();   // start any MCP servers listed in mcp.json
+});
