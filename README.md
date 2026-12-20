@@ -22,6 +22,7 @@ Needs: Windows with winget (built into current Windows 11/10), about 10 GB free 
 | Chat | Streaming chat with any installed Ollama model; history stays in your browser |
 | Documents | Settings, Add files, then tick **Docs** to ask questions about them (local embeddings) |
 | Agent mode | The model can list/read/search/write/edit files and run commands in a workspace folder; risky tools ask Allow/Deny each time |
+| Cloud models (optional) | Add Anthropic or any OpenAI-compatible provider with your own key for harder tasks. Off by default; you get a warning before anything leaves your PC |
 | MCP | Settings, MCP tool servers: plug in existing MCP servers; their tools always ask unless you list them in `autoApprove` |
 | Bot agents | Saved bots with their own instructions, model, allowed tools and "no ask" tools |
 | Tasks | Give a bot a goal and it works in the background, pausing for your approval when needed |
@@ -31,6 +32,7 @@ Needs: Windows with winget (built into current Windows 11/10), about 10 GB free 
 
 - The server only listens on `127.0.0.1`, checks the Host header, and requires a per-start random token for tool endpoints.
 - File tools are confined to the `workspace` folder. `run_command` is **not** confined: it runs PowerShell as you, so it asks for approval every time unless you turn on auto-approve.
+- Cloud models are opt-in. With one selected, your messages, document excerpts and tool results are sent to that provider. Keys are stored in `providers.json` locally and are never sent to the browser.
 - MCP servers are programs that run on your PC. Only add ones you trust.
 - Scheduled bots run with nobody watching, so they can only use tools you explicitly marked "No ask".
 

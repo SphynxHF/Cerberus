@@ -9,6 +9,7 @@ const crypto = require("crypto");
 const { exec } = require("child_process");
 const { createMcp } = require("./mcp");
 const { createAgents } = require("./agents");
+const { createCloud, PRESETS } = require("./cloud");
 
 let CONFIG = {}; // written by install.ps1: { model, embedModel }
 try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8").replace(/^\uFEFF/, "")); } catch {}
@@ -214,7 +215,16 @@ const execTool = async (name, args) => {
 // Scheduled bots have no browser to pick a model: use config.json, else the first installed chat model.
 let firstModel = "";
 const refreshModel = () => fetch(OLLAMA.origin + "/api/tags").then((r) => r.json()).then((j) => { const m = (j.models || []).map((x) => x.name).find((n) => !/embed/i.test(n)); if (m) firstModel = m; }).catch(() => {});
-const bots = createAgents({ root: ROOT, schedFile: process.env.SCHEDULES_FILE || path.join(__dirname, "schedules.json"), file: process.env.AGENTS_FILE || path.join(__dirname, "agents.json"), ollamaOrigin: OLLAMA.origin, defaultModel: () => { refreshModel(); return CONFIG.model || firstModel; }, getToolDefs: allToolDefs, execTool });
+const cloud = createCloud({ file: process.env.PROVIDERS_FILE || path.join(__dirname, "providers.json") });
+// One non-streaming chat call, local or cloud (used by background bots).
+const chatOnce = async (body, signal) => {
+  if (cloud.isCloud(body.model)) return cloud.chatOnce(body, signal);
+  const r = await fetch(OLLAMA.origin + "/api/chat", { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+};
+const bots = createAgents({ chatOnce, root: ROOT, schedFile: process.env.SCHEDULES_FILE || path.join(__dirname, "schedules.json"), file: process.env.AGENTS_FILE || path.join(__dirname, "agents.json"), defaultModel: () => { refreshModel(); return CONFIG.model || firstModel; }, getToolDefs: allToolDefs, execTool });
 const stopMcp = () => { try { bots.cancelAll(); mcp.stopAll(); } catch {} };
 process.on("exit", stopMcp);
 process.on("SIGINT", () => { stopMcp(); process.exit(0); });
@@ -243,6 +253,8 @@ http.createServer(async (req, res) => {
       });
     }
     if (url === "/panel/agents" && req.method === "GET") return json(res, 200, { agents: bots.load() });
+    if (url === "/panel/providers" && req.method === "GET") return json(res, 200, { providers: cloud.publicView(), presets: PRESETS });
+    if (url === "/panel/models" && req.method === "GET") return json(res, 200, { cloud: cloud.models() });
     if (url === "/panel/schedules" && req.method === "GET") return json(res, 200, { schedules: bots.loadScheds() });
     if (url === "/panel/tasks" && req.method === "GET") return json(res, 200, { tasks: bots.list() });
     if (url === "/panel/mcp/status") return json(res, 200, { servers: mcp.status() });
@@ -262,6 +274,7 @@ http.createServer(async (req, res) => {
       }
       if (url === "/panel/mcp/config") { mcp.writeConfigText(body.text); mcp.reload(); return json(res, 200, { servers: mcp.status() }); }
       if (url === "/panel/agents") return json(res, 200, { agents: bots.save(body.agents) });
+      if (url === "/panel/providers") return json(res, 200, { providers: cloud.save(body.providers) });
       if (url === "/panel/schedules") return json(res, 200, { schedules: bots.saveScheds(body.schedules) });
       if (url === "/panel/schedules/run") { bots.runSchedNow(body.id); return json(res, 200, { ok: true }); }
       if (url === "/panel/tasks/start") return json(res, 200, { task: bots.start(body.agentId, body.goal, body.model) });
@@ -279,6 +292,28 @@ http.createServer(async (req, res) => {
     } catch (e) { return json(res, 200, { error: e.message }); } // tool errors go back to the model as text
   }
 
+  if (url === "/api/chat" && req.method === "POST") {
+    // Cloud models (ids starting "cloud:") are translated here; everything else goes straight to Ollama.
+    let raw = ""; try { raw = await new Promise((ok, no) => { let b = ""; req.on("data", (d) => { b += d; if (b.length > 2e7) { no(new Error("too large")); req.destroy(); } }); req.on("end", () => ok(b)); req.on("error", no); }); } catch { return json(res, 413, { error: "request too large" }); }
+    let body = {}; try { body = JSON.parse(raw); } catch {}
+    if (cloud.isCloud(body.model)) {
+      const ac = new AbortController(); res.on("close", () => ac.abort());
+      try {
+        if (body.stream === false) return json(res, 200, await cloud.chatOnce(body, ac.signal));
+        res.writeHead(200, { "content-type": "application/x-ndjson" });
+        await cloud.chat(body, (j) => res.write(JSON.stringify(j) + "\n"), ac.signal);
+      } catch (e) {
+        if (ac.signal.aborted) return res.end();
+        if (!res.headersSent) return json(res, 502, { error: e.message });
+        res.write(JSON.stringify({ error: e.message }) + "\n");
+      }
+      return res.end();
+    }
+    const proxy = http.request({ host: OLLAMA.hostname, port: OLLAMA.port, path: req.url, method: "POST", headers: { ...req.headers, host: OLLAMA.host, origin: OLLAMA.origin, "content-length": Buffer.byteLength(raw) } }, (up) => { res.writeHead(up.statusCode || 502, up.headers); up.pipe(res); });
+    proxy.on("error", () => json(res, 502, { error: "Cannot reach Ollama at " + OLLAMA.origin + ". Is it running?" }));
+    res.on("close", () => proxy.destroy());
+    return proxy.end(raw);
+  }
   if (url.startsWith("/api/")) {
     const proxy = http.request(
       { host: OLLAMA.hostname, port: OLLAMA.port, path: req.url, method: req.method, headers: { ...req.headers, host: OLLAMA.host, origin: OLLAMA.origin } },

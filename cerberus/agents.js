@@ -33,7 +33,7 @@ const cleanSched = (s, i) => {
   };
 };
 
-function createAgents({ root, schedFile, file, ollamaOrigin, defaultModel, getToolDefs, execTool }) {
+function createAgents({ chatOnce, root, schedFile, file, defaultModel, getToolDefs, execTool }) {
   let agents = null;
   const tasks = new Map();   // id -> task
   let seq = 0;
@@ -60,10 +60,7 @@ function createAgents({ root, schedFile, file, ollamaOrigin, defaultModel, getTo
   async function chat(t, messages, tools) {
     const body = { model: t.model, messages, stream: false, options: { temperature: 0.4, num_ctx: 8192 } };
     if (tools.length) body.tools = tools.map((d) => d.schema);
-    const r = await fetch(ollamaOrigin + "/api/chat", { method: "POST", signal: t.abort.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.error) throw new Error(j.error || r.statusText);
-    return j.message || {};
+    return (await chatOnce(body, t.abort.signal)).message || {};
   }
 
   async function run(t, agent) {

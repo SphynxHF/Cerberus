@@ -8,3 +8,4 @@ cerberus/agents.json
 cerberus/schedules.json
 cerberus/workspace/
 node_modules/
+cerberus/providers.json

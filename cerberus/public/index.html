@@ -81,6 +81,14 @@
   .task .lg { margin-top:6px; font:12px Consolas,monospace; color:var(--dim); white-space:pre-wrap; word-break:break-word; max-height:150px; overflow:auto; }
   .task .res { margin-top:6px; white-space:pre-wrap; }
   .task .ask { margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #cloudBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  #cloudBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; }
+  #cloudBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  #cloudBox .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #cloudBox input { padding:5px 8px; } #cloudList .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; padding:5px 0; border-bottom:1px solid var(--line); }
+  #cloudList .row .g { flex:1; min-width:160px; color:var(--dim); font-size:12px; }
+  #cloudNote { display:none; font-size:12px; color:var(--warn); border:1px solid var(--warn); border-radius:8px; padding:3px 8px; }
+  #cloudNote.on { display:inline-block; }
   #status { margin-left:auto; font-size:13px; color:var(--dim); }
   #status::before { content:"●"; margin-right:6px; }
   #status.ok::before { color:var(--good); } #status.off::before { color:var(--bad); }
@@ -129,6 +137,7 @@
 <main>
   <header>
     <select id="model" title="Model"></select>
+    <span id="cloudNote" title="This conversation is sent to a cloud company, not kept on your PC">☁ cloud model: your messages leave this PC</span>
     <label class="agentToggle" id="agentLabel" title="Let the model call tools in the workspace folder"><input type="checkbox" id="agent"> Agent mode</label>
     <label class="agentToggle docsToggle" id="docsLabel" title="Answer using your indexed documents (needs an embedding model)"><input type="checkbox" id="docs"> Docs</label>
     <select id="profile" title="Which bot agent to use when Agent mode is on"></select>
@@ -173,12 +182,24 @@
       <span id="docInfo">not indexed</span>
     </label>
     <label>Passages per question<input id="topk" type="number" min="1" max="10" value="5"></label>
+    <div id="cloudBox">
+      <h3>Cloud models (optional) <small>off by default. A cloud model is smarter, but everything you send it (messages, document excerpts, tool results) goes to that company</small></h3>
+      <div id="cloudList"></div>
+      <div class="bar">
+        <select id="cpPreset"></select>
+        <input id="cpBase" placeholder="Base URL" style="width:230px">
+        <input id="cpKey" type="password" placeholder="API key" autocomplete="off" style="width:200px">
+        <input id="cpModels" placeholder="Models, comma separated" style="width:230px">
+        <button id="cpAdd" type="button" class="primary">Add provider</button>
+      </div>
+      <div id="cpMsg" style="font-size:12px;color:var(--dim)">Keys are stored in providers.json on this PC and are never sent to the browser. Anthropic needs a key from console.anthropic.com. OpenAI-compatible covers OpenAI, OpenRouter, LM Studio and more. Billing is by the provider.</div>
+    </div>
     <div id="agentBox">
       <h3>Bot agents <small>saved bots with their own instructions, tools and trust rules</small></h3>
       <div class="bar"><select id="agSel"></select><button id="agNew" type="button">New bot</button><button id="agDel" type="button" class="danger">Delete</button></div>
       <div class="grid">
         <label>Name<input id="agName"></label>
-        <label>Model (blank = your default)<input id="agModel" placeholder="e.g. qwen3:8b"></label>
+        <label>Model (blank = your default)<input id="agModel" list="modelList" placeholder="e.g. qwen3:8b"><datalist id="modelList"></datalist></label>
         <label>Max steps<input id="agSteps" type="number" min="1" max="50" value="12"></label>
       </div>
       <label style="display:flex;flex-direction:column;font-size:12px;color:var(--dim);gap:4px">Instructions<textarea id="agPrompt" style="height:90px;padding:8px" placeholder="What is this bot for? How should it behave?"></textarea></label>
@@ -257,7 +278,7 @@ const fmtArgs = (a) => Object.entries(a || {}).map(([k, v]) => `${k}=${JSON.stri
 function msgEl(m) {
   const d = document.createElement("div");
   d.className = "msg " + m.role;
-  const who = m.role === "user" ? "You" : m.role === "tool" ? "Tool" : (m.model || "Assistant");
+  const who = m.role === "user" ? "You" : m.role === "tool" ? "Tool" : (m.model ? cloudLabel(m.model) : "Assistant");
   d.innerHTML = `<div class="who">${esc(who)}</div><div class="body"></div><div class="stats"></div>`;
   fillMsg(d, m);
   return d;
@@ -292,20 +313,26 @@ function renderLog() {
 }
 function render() { renderChats(); renderLog(); }
 
+let cloudModels = [];
+const isCloudModel = (m) => typeof m === "string" && m.startsWith("cloud:");
+const cloudLabel = (m) => { const c = cloudModels.find((x) => x.id === m); return c ? "☁ " + c.label + " (" + c.provider + ")" : m; };
+function syncCloudNote() { $("cloudNote").classList.toggle("on", isCloudModel(settings.model)); }
 async function loadModels() {
   const sel = $("model");
-  try {
-    const r = await fetch("/api/tags"); const j = await r.json();
-    const names = (j.models || []).map((m) => m.name).filter((n) => !/embed/i.test(n)); // embedding models can't chat
-    sel.innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join("") || `<option value="">no models — run: ollama pull qwen3:8b</option>`;
-    const pref = names.find((n) => n === defaultModel || n === defaultModel + ":latest");
-    if (names.includes(settings.model)) sel.value = settings.model;
-    else { if (pref) sel.value = pref; settings.model = sel.value; }
-    $("status").className = "ok"; $("status").textContent = `Ollama online · ${names.length} model${names.length === 1 ? "" : "s"}`;
-  } catch {
-    $("status").className = "off"; $("status").textContent = "Ollama offline";
-    sel.innerHTML = `<option value="">(offline)</option>`;
-  }
+  try { cloudModels = (await panelFetch("/panel/models")).cloud || []; } catch { cloudModels = []; }
+  let names = [], online = true;
+  try { const r = await fetch("/api/tags"); const j = await r.json(); names = (j.models || []).map((m) => m.name).filter((n) => !/embed/i.test(n)); } catch { online = false; } // embedding models can't chat
+  const cloudOpts = cloudModels.length ? '<optgroup label="Cloud (sent to the provider)">' + cloudModels.map((c) => `<option value="${esc(c.id)}">${esc("☁ " + c.label + " (" + c.provider + ")")}</option>`).join("") + "</optgroup>" : "";
+  const localOpts = names.length ? '<optgroup label="This PC (private)">' + names.map((n) => `<option>${esc(n)}</option>`).join("") + "</optgroup>" : "";
+  sel.innerHTML = (localOpts + cloudOpts) || (online ? `<option value="">no models — run: ollama pull qwen3:8b</option>` : `<option value="">(offline)</option>`);
+  const all = names.concat(cloudModels.map((c) => c.id));
+  const pref = names.find((n) => n === defaultModel || n === defaultModel + ":latest");
+  if (all.includes(settings.model)) sel.value = settings.model;
+  else { if (pref) sel.value = pref; else if (names[0]) sel.value = names[0]; settings.model = sel.value; }
+  $("status").className = online ? "ok" : "off";
+  $("status").textContent = online ? `Ollama online · ${names.length} model${names.length === 1 ? "" : "s"}` : "Ollama offline";
+  syncCloudNote();
+  const dl = $("modelList"); if (dl) dl.innerHTML = names.concat(cloudModels.map((c) => c.id)).map((n) => `<option value="${esc(n)}">`).join("");
 }
 const curAgent = () => (settings.agent ? agentList.find((a) => a.id === settings.profile) : null);
 const activeTools = () => { const a = curAgent(); return a ? toolDefs.filter((d) => a.tools.includes("*") || a.tools.includes(d.name)) : toolDefs; };
@@ -451,7 +478,18 @@ $("log").addEventListener("click", (e) => {
 $("newChat").onclick = newChat;
 $("gear").onclick = () => $("settings").classList.toggle("open");
 $("refresh").onclick = () => { loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); };
-$("model").onchange = (e) => { settings.model = e.target.value; save(); };
+$("model").onchange = (e) => {
+  const m = e.target.value;
+  if (isCloudModel(m)) {
+    const pid = m.split(":")[1]; settings.cloudOK = settings.cloudOK || {};
+    if (!settings.cloudOK[pid]) {
+      const c = cloudModels.find((x) => x.id === m);
+      if (!confirm("Use a cloud model?\n\nEverything you send in chats with it (your messages, document excerpts, file contents and tool results) is sent to " + (c ? c.provider : "the provider") + " and handled under their terms. Local models never do this.\n\nContinue?")) { e.target.value = settings.model; return; }
+      settings.cloudOK[pid] = true;
+    }
+  }
+  settings.model = m; save(); syncCloudNote();
+};
 for (const [id, key, num] of [["sys", "sys", false], ["temp", "temp", true], ["ctx", "ctx", true], ["maxtok", "maxtok", true], ["steps", "steps", true]]) {
   $(id).value = settings[key];
   $(id).oninput = (e) => { settings[key] = num ? Number(e.target.value) : e.target.value; save(); };
@@ -536,6 +574,34 @@ $("mcpPreset").onchange = (e) => {
   $("mcpCfg").value = JSON.stringify(cfg, null, 2);
   $("mcpMsg").style.color = "var(--dim)"; $("mcpMsg").textContent = "added; click Save & reload";
 };
+// ---- cloud providers ----
+let providers = [], presets = {};
+function renderProviders() {
+  $("cpPreset").innerHTML = Object.entries(presets).map(([k, p]) => `<option value="${k}">${esc(p.name)}</option>`).join("") + '<option value="custom">Custom (OpenAI-compatible)</option>';
+  $("cloudList").innerHTML = providers.length ? providers.map((p) => '<div class="row"><b>' + esc(p.name) + '</b><span class="g">' + esc(p.baseUrl) + " · " + (p.models.length ? esc(p.models.join(", ")) : "no models listed") + "</span><span style=\"color:" + (p.hasKey ? "var(--good)" : "var(--bad)") + '">' + (p.hasKey ? "key saved" : "no key") + '</span><button type="button" data-p="key" data-id="' + p.id + '">Change key</button><button type="button" data-p="models" data-id="' + p.id + '">Edit models</button><button type="button" class="danger" data-p="del" data-id="' + p.id + '">Remove</button></div>').join("") : '<span style="color:var(--dim)">No cloud providers. Everything runs locally.</span>';
+}
+const fillPreset = () => { const p = presets[$("cpPreset").value]; $("cpBase").value = p ? p.baseUrl : ""; $("cpModels").value = p ? p.models.join(", ") : ""; };
+async function loadProviders() { try { const j = await panelFetch("/panel/providers"); providers = j.providers || []; presets = j.presets || {}; } catch {} const keep = $("cpPreset").value; renderProviders(); if (keep) $("cpPreset").value = keep; if (!$("cpBase").value) fillPreset(); }
+async function saveProviders(list) {
+  const j = await panelFetch("/panel/providers", { providers: list });
+  if (j.error) { $("cpMsg").style.color = "var(--bad)"; $("cpMsg").textContent = j.error; return false; }
+  providers = j.providers; $("cpMsg").style.color = "var(--dim)"; renderProviders(); await loadModels(); return true;
+}
+$("cpPreset").onchange = fillPreset;
+$("cpAdd").onclick = async () => {
+  const k = $("cpPreset").value, pr = presets[k] || { name: "Custom", type: "openai" };
+  let id = k, n = 2; while (providers.some((p) => p.id === id)) id = k + n++;
+  const ok = await saveProviders(providers.map((p) => ({ ...p, apiKey: "" })).concat([{ id, type: pr.type, name: pr.name, baseUrl: $("cpBase").value.trim(), apiKey: $("cpKey").value.trim(), models: $("cpModels").value }]));
+  if (ok) { $("cpKey").value = ""; $("cpMsg").textContent = "Added. Pick its models from the model menu at the top."; }
+};
+$("cloudList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-p]"); if (!b) return; const p = providers.find((x) => x.id === b.dataset.id); if (!p) return;
+  const keep = (extra) => providers.map((x) => ({ ...x, apiKey: "", ...(x.id === p.id ? extra : {}) }));
+  if (b.dataset.p === "del") { if (confirm("Remove " + p.name + " and its saved key?")) await saveProviders(providers.filter((x) => x.id !== p.id).map((x) => ({ ...x, apiKey: "" }))); }
+  else if (b.dataset.p === "key") { const k = prompt("New API key for " + p.name + " (leave empty to cancel):"); if (k) await saveProviders(keep({ apiKey: k.trim() })); }
+  else if (b.dataset.p === "models") { const m = prompt("Models for " + p.name + " (comma separated):", p.models.join(", ")); if (m !== null) await saveProviders(keep({ models: m })); }
+});
+
 // ---- bot agents ----
 let editAg = null;
 function renderProfiles() {
@@ -651,7 +717,7 @@ $("export").onclick = () => {
 };
 
 if (!active()) cur = chats[0]?.id ?? null;
-syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadScheds(); syncScType(); pollTasks();
+syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks();
 </script>
 </body>
 </html>

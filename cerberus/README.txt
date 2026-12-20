@@ -45,6 +45,14 @@ SCHEDULES "Tasks" -> "Scheduled bots": run a bot every N minutes, daily at a
           unattended and only happen while Cerberus is open. A scheduled bot
           can only use tools marked "No ask"; anything else is denied, so
           nothing risky happens while you are away.
+CLOUD     Optional. Settings -> "Cloud models": add Anthropic (Claude) or any
+          OpenAI-compatible service (OpenAI, OpenRouter, LM Studio...) with
+          your own API key, then pick its models from the model menu. Cloud
+          models are smarter, but everything you send them (messages, document
+          excerpts, tool results) goes to that company, so Cerberus asks before
+          first use and shows a warning badge. Bots can each use a different
+          model. Document search and embeddings always stay local. Keys are
+          stored in providers.json on this PC and never sent to the browser.
 MCP       Settings -> "MCP tool servers" plugs existing tool servers (the
           Model Context Protocol) into Agent mode: web fetch, memory, git,
           databases, and more. Use "Add an example server...", then "Save &
