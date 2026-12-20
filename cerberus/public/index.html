@@ -72,6 +72,11 @@
   #schedBox .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; padding:5px 0; border-bottom:1px solid var(--line); }
   #schedBox .row .g { flex:1; min-width:160px; } #schedBox .row .m { color:var(--dim); font-size:12px; }
   #schedBox input[type=number] { width:80px; padding:5px 8px; } #schedBox input[type=time] { padding:4px 8px; } #schedBox input[type=text] { padding:5px 8px; width:150px; }
+  #chgBox { border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:6px; }
+  #chgBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; } #chgBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  .chg { border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:13px; background:var(--panel2); }
+  .chg .top { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; } .chg .m { color:var(--dim); font-size:12px; } .chg.undone { opacity:.5; }
+  .chg .diff { max-height:180px; }
   .task { border:1px solid var(--line); border-radius:10px; padding:8px 12px; background:var(--panel2); font-size:13px; }
   .task .top { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
   .task .badge { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid var(--line); text-transform:uppercase; letter-spacing:.05em; }
@@ -164,6 +169,11 @@
       <div id="scMsg" style="font-size:12px;color:var(--dim)"></div>
       <div id="scList"></div>
     </div>
+    <div id="chgBox">
+      <h3>Changes <small>files written or edited by chats and bots, newest first</small></h3>
+      <div id="chgMsg" style="font-size:12px;color:var(--dim)"></div>
+      <div id="chgList"></div>
+    </div>
     <div id="taskList"></div>
   </div>
   <div id="settings">
@@ -196,11 +206,12 @@
     </div>
     <div id="agentBox">
       <h3>Bot agents <small>saved bots with their own instructions, tools and trust rules</small></h3>
-      <div class="bar"><select id="agSel"></select><button id="agNew" type="button">New bot</button><button id="agDel" type="button" class="danger">Delete</button></div>
+      <div class="bar"><select id="agSel"></select><button id="agNew" type="button">New bot</button><button id="agStarters" type="button" title="Add any starter bots (Researcher, File helper, Coder) that are missing">Add starter bots</button><button id="agDel" type="button" class="danger">Delete</button></div>
       <div class="grid">
         <label>Name<input id="agName"></label>
         <label>Model (blank = your default)<input id="agModel" list="modelList" placeholder="e.g. qwen3:8b"><datalist id="modelList"></datalist></label>
         <label>Max steps<input id="agSteps" type="number" min="1" max="50" value="12"></label>
+        <label style="grid-column:1/-1;flex-direction:row;align-items:center;gap:8px"><input id="agThink" type="checkbox"> Thinking mode for background runs (smarter on hard goals, but several times slower)</label>
       </div>
       <label style="display:flex;flex-direction:column;font-size:12px;color:var(--dim);gap:4px">Instructions<textarea id="agPrompt" style="height:90px;padding:8px" placeholder="What is this bot for? How should it behave?"></textarea></label>
       <div id="agTools"></div>
@@ -211,7 +222,7 @@
       <div id="mcpStatus"><span style="color:var(--dim)">none configured</span></div>
       <textarea id="mcpCfg" spellcheck="false" placeholder='{ "mcpServers": { } }'></textarea>
       <div class="bar">
-        <select id="mcpPreset"><option value="">Add an example server…</option><option>filesystem</option><option>memory</option><option>sequential-thinking</option><option>fetch</option><option>everything</option></select>
+        <select id="mcpPreset"><option value="">Add an example server…</option><option>filesystem</option><option>memory</option><option>sequential-thinking</option><option>fetch</option><option value="fetch-python">fetch (Python, needs uv)</option><option>everything</option></select>
         <button id="mcpSave" type="button" class="primary">Save &amp; reload servers</button>
         <span id="mcpMsg"></span>
       </div>
@@ -533,7 +544,8 @@ const MCP_PRESETS = {
   filesystem: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", workspacePath || "."] }),
   memory: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] }),
   "sequential-thinking": () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-sequential-thinking"] }),
-  fetch: () => ({ command: "uvx", args: ["mcp-server-fetch"] }),
+  fetch: () => ({ command: "npx", args: ["-y", "fetch-mcp"] }),
+  "fetch-python": () => ({ command: "uvx", args: ["mcp-server-fetch"] }),
   everything: () => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-everything"] }),
 };
 function renderMcp(servers) {
@@ -613,7 +625,7 @@ function renderProfiles() {
 }
 function fillEditor(a) {
   editAg = a ? JSON.parse(JSON.stringify(a)) : null;
-  $("agName").value = a ? a.name : ""; $("agModel").value = a ? a.model : ""; $("agSteps").value = a ? a.steps : 12; $("agPrompt").value = a ? a.prompt : "";
+  $("agName").value = a ? a.name : ""; $("agModel").value = a ? a.model : ""; $("agSteps").value = a ? a.steps : 12; $("agThink").checked = !!(a && a.think); $("agPrompt").value = a ? a.prompt : "";
   const all = a && a.tools.includes("*");
   $("agTools").innerHTML = '<div class="h">Tool</div><div class="h">Allowed</div><div class="h">No ask</div>' + toolDefs.map((d, i) =>
     '<div title="' + esc(d.schema.function.description) + '">' + esc(d.name) + (d.source !== "builtin" ? ' <span style="color:var(--dim)">(' + esc(d.source) + ")</span>" : "") + "</div>" +
@@ -626,13 +638,21 @@ async function loadAgents() {
 }
 function readEditor() {
   if (!editAg) return;
-  editAg.name = $("agName").value.trim(); editAg.model = $("agModel").value.trim(); editAg.steps = Number($("agSteps").value) || 12; editAg.prompt = $("agPrompt").value;
+  editAg.name = $("agName").value.trim(); editAg.model = $("agModel").value.trim(); editAg.steps = Number($("agSteps").value) || 12; editAg.think = $("agThink").checked; editAg.prompt = $("agPrompt").value;
   const pick = (k) => [...$("agTools").querySelectorAll('input[data-k="' + k + '"]:checked')].map((x) => x.dataset.n);
   editAg.tools = pick("tools"); editAg.trust = pick("trust").filter((n) => editAg.tools.includes(n));
   const i = agentList.findIndex((a) => a.id === editAg.id); if (i >= 0) agentList[i] = editAg; else agentList.push(editAg);
 }
 $("agSel").onchange = () => { readEditor(); fillEditor(agentList.find((a) => a.id === $("agSel").value)); };
 $("agNew").onclick = () => { readEditor(); const a = { id: "agent" + Date.now().toString(36), name: "New bot", prompt: "", model: "", tools: ["list_dir", "read_file", "search_files"], trust: ["list_dir", "read_file", "search_files"], steps: 12 }; agentList.push(a); renderProfiles(); $("agSel").value = a.id; fillEditor(a); };
+$("agStarters").onclick = async () => {
+  readEditor();
+  const st = (await panelFetch("/panel/agents/starters")).agents || [];
+  const add = st.filter((s) => !agentList.some((a) => a.id === s.id));
+  if (!add.length) { $("agMsg").textContent = "All starter bots are already there."; return; }
+  agentList = agentList.concat(add); renderProfiles(); $("agSel").value = add[0].id; fillEditor(add[0]);
+  $("agMsg").style.color = "var(--dim)"; $("agMsg").textContent = "Added " + add.map((a) => a.name).join(", ") + ". Click Save bots to keep them.";
+};
 $("agDel").onclick = () => { if (!editAg || !confirm('Delete bot "' + editAg.name + '"?')) return; agentList = agentList.filter((a) => a.id !== editAg.id); renderProfiles(); fillEditor(agentList[0] || null); if (agentList[0]) $("agSel").value = agentList[0].id; };
 $("agSave").onclick = async () => {
   readEditor();
@@ -648,16 +668,29 @@ $("profile").onchange = (e) => { settings.profile = e.target.value; save(); };
 let taskPoll = null, openLogs = new Set();
 function renderTasks(tasks) {
   $("taskList").innerHTML = tasks.length ? tasks.map((t) => {
-    const lines = t.log.map((l) => (l.kind === "assistant" ? "· " : l.kind === "tool" ? "✔ " : l.kind === "ask" ? "? " : l.kind === "denied" ? "✘ denied " : l.kind === "error" ? "! " : "  ") + l.text + (l.result ? "\n    → " + l.result.slice(0, 200).replace(/\n/g, " ") : "")).join("\n");
+    const lines = t.log.map((l) => (l.kind === "plan" ? "plan:\n" : l.kind === "assistant" ? "· " : l.kind === "tool" ? "✔ " : l.kind === "ask" ? "? " : l.kind === "denied" ? "✘ denied " : l.kind === "error" ? "! " : "  ") + l.text + (l.result ? "\n    → " + l.result.slice(0, 200).replace(/\n/g, " ") : "")).join("\n");
     const ask = t.pending ? '<div class="ask">Wants to run <b>' + esc(t.pending.name) + "</b> <code>" + esc(JSON.stringify(t.pending.args).slice(0, 300)) + '</code><button class="primary" data-a="allow" data-id="' + t.id + '">Allow</button><button class="danger" data-a="deny" data-id="' + t.id + '">Deny</button></div>' : "";
     const live = t.status === "running" || t.status === "waiting";
     return '<div class="task"><div class="top"><span class="badge ' + t.status + '">' + t.status + "</span><b>" + esc(t.agent) + '</b>' + (t.via ? '<span style="color:var(--dim);font-size:11px">(scheduled)</span>' : "") + '<span class="goal">' + esc(t.goal) + "</span><span style=\"color:var(--dim);font-size:12px\">" + esc(t.model) + "</span>" + (live ? '<button class="danger" data-a="cancel" data-id="' + t.id + '">Cancel</button>' : "") + "</div>" + ask +
       (t.result ? '<div class="res">' + esc(t.result) + "</div>" : "") + '<details data-id="' + t.id + '"' + (openLogs.has(t.id) ? " open" : "") + '><summary style="color:var(--dim);font-size:12px;cursor:pointer">Activity (' + t.log.length + ')</summary><div class="lg">' + esc(lines) + "</div></details></div>";
   }).join("") : '<span style="color:var(--dim)">No tasks yet.</span>';
 }
+let lastChg = "";
+function renderChanges(list) {
+  const sig = JSON.stringify(list.map((c) => c.id + c.undone)); if (sig === lastChg) return; lastChg = sig;
+  $("chgList").innerHTML = list.length ? list.slice(0, 30).map((c) => '<div class="chg' + (c.undone ? " undone" : "") + '"><div class="top"><b>' + esc(c.path) + '</b><span class="m">' + c.kind + " · " + esc(c.by) + " · " + new Date(c.at).toLocaleTimeString() + (c.undone ? " · undone" : "") + "</span>" + (c.undone ? "" : '<button type="button" data-c="undo" data-id="' + c.id + '">Undo</button>') + '</div><details><summary style="color:var(--dim);font-size:12px;cursor:pointer">Show diff</summary><pre class="diff">' + esc(c.diff) + "</pre></details></div>").join("") : '<span style="color:var(--dim)">No changes yet.</span>';
+}
+$("chgList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-c]"); if (!b) return;
+  let j = await panelFetch("/panel/changes/undo", { id: b.dataset.id });
+  if (j.conflict && confirm(j.error + "\n\nUndo anyway?")) j = await panelFetch("/panel/changes/undo", { id: b.dataset.id, force: true });
+  $("chgMsg").style.color = j.error ? "var(--bad)" : "var(--dim)"; $("chgMsg").textContent = j.error || "Undone.";
+  lastChg = ""; pollTasks();
+});
 async function pollTasks() {
   clearTimeout(taskPoll);
   try {
+    if ($("tasks").classList.contains("open")) { try { renderChanges((await panelFetch("/panel/changes")).changes || []); } catch {} }
     const j = await panelFetch("/panel/tasks"); renderTasks(j.tasks);
     const waiting = j.tasks.filter((t) => t.status === "waiting").length;
     $("tasksBtn").textContent = waiting ? "Tasks (" + waiting + " waiting)" : "Tasks";

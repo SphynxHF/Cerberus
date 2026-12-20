@@ -23,6 +23,26 @@ const TOKEN = crypto.randomBytes(24).toString("hex"); // new every start; page g
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 
+// ---------- change journal (powers the Changes view and Undo) ----------
+const JOURNAL_FILE = path.join(ROOT, ".cerberus-changes.json");
+let journal = []; try { journal = JSON.parse(fs.readFileSync(JOURNAL_FILE, "utf8")); } catch {}
+const MAXSAVE = 200000;
+function record(rel, before, after, by) {
+  const big = (before || "").length > MAXSAVE || after.length > MAXSAVE;
+  journal.push({ id: "c" + Date.now().toString(36) + journal.length, at: Date.now(), path: rel.replace(/\\/g, "/"), kind: before === null ? "create" : "modify", by: by || "chat", before: big ? null : before, after: big ? null : after, big, undone: false });
+  if (journal.length > 200) journal = journal.slice(-200);
+  try { fs.mkdirSync(ROOT, { recursive: true }); fs.writeFileSync(JOURNAL_FILE, JSON.stringify(journal)); } catch {}
+}
+function lineDiff(before, after) {
+  const a = (before || "").split("\n"), b = after.split("\n");
+  let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let ea = a.length, eb = b.length; while (ea > i && eb > i && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const ctxB = a.slice(Math.max(0, i - 2), i).map((l) => "  " + l), ctxA = a.slice(ea, ea + 2).map((l) => "  " + l);
+  const out = ctxB.concat(a.slice(i, ea).map((l) => "- " + l), b.slice(i, eb).map((l) => "+ " + l), ctxA);
+  return out.length > 60 ? out.slice(0, 60).join("\n") + "\n  …(" + (out.length - 60) + " more lines)" : out.join("\n");
+}
+const journalView = () => journal.slice().reverse().map((c) => ({ id: c.id, at: c.at, path: c.path, kind: c.kind, by: c.by, undone: c.undone, big: c.big, diff: c.big ? "(file too large to show)" : lineDiff(c.before, c.after) }));
+
 // ---------- tools ----------
 const safe = (p = ".") => {
   const full = path.resolve(ROOT, String(p));
@@ -80,10 +100,12 @@ const TOOLS = {
     approval: true,
     description: "Create or overwrite a text file in the workspace. Creates parent folders. Requires user approval.",
     parameters: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
-    run: async ({ path: p, content }) => {
+    run: async ({ path: p, content }, ctx) => {
       const f = safe(p);
+      let before = null; try { before = await fs.promises.readFile(f, "utf8"); } catch {}
       await fs.promises.mkdir(path.dirname(f), { recursive: true });
       await fs.promises.writeFile(f, String(content ?? ""), "utf8");
+      record(path.relative(ROOT, f), before, String(content ?? ""), ctx && ctx.by);
       return `Wrote ${Buffer.byteLength(String(content ?? ""))} bytes to ${path.relative(ROOT, f)}`;
     },
   },
@@ -91,7 +113,7 @@ const TOOLS = {
     approval: true,
     description: "Edit a file by replacing exact text. old_text must appear exactly once in the file (include enough surrounding lines to be unique). Prefer this over write_file for changes to existing files. Requires user approval.",
     parameters: { type: "object", properties: { path: { type: "string" }, old_text: { type: "string" }, new_text: { type: "string", description: "Replacement; empty string deletes old_text" } }, required: ["path", "old_text", "new_text"] },
-    run: async ({ path: p, old_text, new_text }) => {
+    run: async ({ path: p, old_text, new_text }, ctx) => {
       const f = safe(p);
       const src = await fs.promises.readFile(f, "utf8");
       const oldT = String(old_text ?? "");
@@ -99,7 +121,9 @@ const TOOLS = {
       const n = src.split(oldT).length - 1;
       if (n === 0) throw new Error("old_text not found. Read the file again and copy the text exactly (whitespace matters).");
       if (n > 1) throw new Error(`old_text appears ${n} times; include more surrounding context so it is unique.`);
-      await fs.promises.writeFile(f, src.replace(oldT, () => String(new_text ?? "")), "utf8");
+      const next = src.replace(oldT, () => String(new_text ?? ""));
+      await fs.promises.writeFile(f, next, "utf8");
+      record(path.relative(ROOT, f), src, next, ctx && ctx.by);
       return `Edited ${path.relative(ROOT, f)} (1 replacement)`;
     },
   },
@@ -207,10 +231,10 @@ async function searchDocs(query, k = 5) {
 // ---------- MCP servers (see mcp.js) ----------
 const mcp = createMcp({ configPath: process.env.MCP_CONFIG || path.join(__dirname, "mcp.json"), cwd: ROOT });
 const allToolDefs = () => Object.entries(TOOLS).map(([name, t]) => ({ name, approval: t.approval, source: "builtin", schema: { type: "function", function: { name, description: t.description, parameters: t.parameters } } })).concat(mcp.toolDefs());
-const execTool = async (name, args) => {
+const execTool = async (name, args, ctx) => {
   if (mcp.has(name)) return mcp.call(name, args);
   const tool = TOOLS[name]; if (!tool) throw new Error(`Unknown tool: ${name}`);
-  return tool.run(args);
+  return tool.run(args, ctx || { by: "chat" });
 };
 // Scheduled bots have no browser to pick a model: use config.json, else the first installed chat model.
 let firstModel = "";
@@ -252,7 +276,9 @@ http.createServer(async (req, res) => {
         tools: allToolDefs(),
       });
     }
+    if (url === "/panel/agents/starters" && req.method === "GET") return json(res, 200, { agents: bots.starters() });
     if (url === "/panel/agents" && req.method === "GET") return json(res, 200, { agents: bots.load() });
+    if (url === "/panel/changes" && req.method === "GET") return json(res, 200, { changes: journalView() });
     if (url === "/panel/providers" && req.method === "GET") return json(res, 200, { providers: cloud.publicView(), presets: PRESETS });
     if (url === "/panel/models" && req.method === "GET") return json(res, 200, { cloud: cloud.models() });
     if (url === "/panel/schedules" && req.method === "GET") return json(res, 200, { schedules: bots.loadScheds() });
@@ -274,6 +300,17 @@ http.createServer(async (req, res) => {
       }
       if (url === "/panel/mcp/config") { mcp.writeConfigText(body.text); mcp.reload(); return json(res, 200, { servers: mcp.status() }); }
       if (url === "/panel/agents") return json(res, 200, { agents: bots.save(body.agents) });
+      if (url === "/panel/changes/undo") {
+        const c = journal.find((x) => x.id === body.id);
+        if (!c) return json(res, 200, { error: "Unknown change" });
+        if (c.undone) return json(res, 200, { error: "Already undone" });
+        if (c.big) return json(res, 200, { error: "Too large to undo from here" });
+        const f = safe(c.path); let cur = null; try { cur = await fs.promises.readFile(f, "utf8"); } catch {}
+        if (cur !== c.after && !body.force) return json(res, 200, { error: "This file has changed since. Undoing would overwrite newer edits.", conflict: true });
+        if (c.before === null) await fs.promises.rm(f, { force: true }); else await fs.promises.writeFile(f, c.before, "utf8");
+        c.undone = true; try { fs.writeFileSync(JOURNAL_FILE, JSON.stringify(journal)); } catch {}
+        return json(res, 200, { ok: true, changes: journalView() });
+      }
       if (url === "/panel/providers") return json(res, 200, { providers: cloud.save(body.providers) });
       if (url === "/panel/schedules") return json(res, 200, { schedules: bots.saveScheds(body.schedules) });
       if (url === "/panel/schedules/run") { bots.runSchedNow(body.id); return json(res, 200, { ok: true }); }
@@ -287,7 +324,7 @@ http.createServer(async (req, res) => {
       if (mcp.has(name)) return json(res, 200, { result: await mcp.call(name, a) });
       const tool = TOOLS[name];
       if (!tool) return json(res, 404, { error: `Unknown tool: ${name}` });
-      const result = await tool.run(a);
+      const result = await tool.run(a, { by: "chat" });
       return json(res, 200, { result });
     } catch (e) { return json(res, 200, { error: e.message }); } // tool errors go back to the model as text
   }

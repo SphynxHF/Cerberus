@@ -8,6 +8,7 @@ const path = require("path");
 const STARTERS = [
   { id: "researcher", name: "Researcher", prompt: "You research questions using the files and indexed documents in the workspace. Read before you answer, cite file names, and say plainly when the documents do not contain the answer. Never change files.", model: "", tools: ["list_dir", "read_file", "search_files", "search_docs"], trust: ["list_dir", "read_file", "search_files", "search_docs"], steps: 12 },
   { id: "file-helper", name: "File helper", prompt: "You organize and edit files in the workspace for the user. Inspect before changing, make small precise edits, and finish with a short summary of exactly what you changed.", model: "", tools: ["list_dir", "read_file", "search_files", "write_file", "edit_file"], trust: ["list_dir", "read_file", "search_files"], steps: 20 },
+  { id: "coder", name: "Coder", prompt: "You are a careful software engineer working in the workspace folder. To build something, write complete, working files (for a website: one index.html with inline CSS, a clean modern responsive design, semantic HTML, no external dependencies). Use write_file for new files and edit_file for small changes, read files before editing them, and after writing read the file back to check it. For scripts, run them with run_command to test. Finish with a short summary of the files you created and how to open or run them.", model: "", tools: ["list_dir", "read_file", "search_files", "write_file", "edit_file", "run_command"], trust: ["list_dir", "read_file", "search_files"], steps: 25 },
 ];
 
 const clean = (a, i) => {
@@ -17,7 +18,7 @@ const clean = (a, i) => {
   return {
     id: String((a && a.id) || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 40) || ("agent" + Date.now().toString(36) + i),
     name, prompt: String((a && a.prompt) || "").slice(0, 8000), model: String((a && a.model) || "").trim().slice(0, 100),
-    tools: arr(a && a.tools), trust: arr(a && a.trust), steps: Math.min(Math.max(parseInt(a && a.steps, 10) || 12, 1), 50),
+    tools: arr(a && a.tools), trust: arr(a && a.trust), steps: Math.min(Math.max(parseInt(a && a.steps, 10) || 12, 1), 50), think: !!(a && a.think),
   };
 };
 
@@ -59,8 +60,10 @@ function createAgents({ chatOnce, root, schedFile, file, defaultModel, getToolDe
 
   async function chat(t, messages, tools) {
     const body = { model: t.model, messages, stream: false, options: { temperature: 0.4, num_ctx: 8192 } };
+    if (!t.think && !String(t.model).startsWith("cloud:")) body.think = false;   // thinking models (qwen3) are far faster without it
     if (tools.length) body.tools = tools.map((d) => d.schema);
-    return (await chatOnce(body, t.abort.signal)).message || {};
+    try { return (await chatOnce(body, t.abort.signal)).message || {}; }
+    catch (e) { if (body.think === false && /think/i.test(e.message)) { delete body.think; return (await chatOnce(body, t.abort.signal)).message || {}; } throw e; }
   }
 
   async function run(t, agent) {
@@ -70,16 +73,37 @@ function createAgents({ chatOnce, root, schedFile, file, defaultModel, getToolDe
         { role: "system", content: (agent.prompt ? agent.prompt + "\n\n" : "") + "You are a background agent working on a task for the user, who is not watching. Use your tools (relative paths inside the workspace) and keep going until the goal is done, then reply with a short final report and no tool call." },
         { role: "user", content: t.goal },
       ];
+      // Plan first: small models do much better when they commit to steps before touching tools.
+      if (defs.length) {
+        try {
+          const p = await chat(t, msgs.concat([{ role: "user", content: "Before acting, write a short numbered plan (2-6 steps) saying which tools you will use. Do not call any tool yet." }]), []);
+          if (p.content && p.content.trim()) {
+            const plan = p.content.replace(/<think>[\s\S]*?<\/think>/g, "").trim().slice(0, 1500);
+            if (plan) { note(t, "plan", plan); msgs.push({ role: "assistant", content: plan }, { role: "user", content: "Good. Now carry out the plan, one tool call at a time." }); }
+          }
+        } catch (e) { if (t.status === "cancelled") return; /* planning is best-effort */ }
+      }
+      const seen = new Map(); let badCalls = 0, nudged = false;
       for (let step = 0; step < agent.steps; step++) {
         const m = await chat(t, msgs, defs);
         if (m.content) note(t, "assistant", m.content);
         msgs.push({ role: "assistant", content: m.content || "", ...(m.tool_calls && m.tool_calls.length ? { tool_calls: m.tool_calls } : {}) });
-        if (!m.tool_calls || !m.tool_calls.length) { t.result = m.content || "(no final message)"; t.status = "done"; return; }
+        if (!m.tool_calls || !m.tool_calls.length) {
+          const text = (m.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+          if (!text && !nudged) { nudged = true; note(t, "info", "empty reply, nudging"); msgs.push({ role: "user", content: "Your last reply was empty. Continue with the next tool call, or give your final report if the goal is done." }); continue; }
+          t.result = text || m.content || "(no final message)"; t.status = "done"; return;
+        }
         for (const call of m.tool_calls) {
           const name = call.function.name, args = call.function.arguments || {};
           const def = defs.find((d) => d.name === name);
           let out;
-          if (!def) out = `Unknown or not allowed tool: ${name}`;
+          const sig = name + JSON.stringify(args), reps = (seen.get(sig) || 0) + 1; seen.set(sig, reps);
+          const req = def && def.schema.function.parameters && def.schema.function.parameters.required || [];
+          const missing = def ? req.filter((k) => args[k] === undefined || args[k] === null) : [];
+          if (!def) { badCalls++; out = `Unknown or not allowed tool "${name}". Available tools: ${defs.map((d) => d.name).join(", ")}. Call one of those exactly.`; note(t, "info", "retry: unknown tool " + name); }
+          else if (missing.length) { badCalls++; out = `Malformed call to ${name}: missing required argument(s) ${missing.join(", ")}. Call it again with all of: ${req.join(", ")}.`; note(t, "info", `retry: ${name} missing ${missing.join(", ")}`); }
+          else if (reps >= 5) { t.result = `Stopped: the agent repeated the same ${name} call ${reps} times without making progress.`; t.status = "failed"; note(t, "error", t.result); return; }
+          else if (reps >= 3) { out = `You have made this exact ${name} call ${reps} times with the same result. Stop repeating it: try a different approach, or give your final report.`; note(t, "info", "loop warning: " + name); }
           else {
             const free = !def.approval || agent.trust.includes("*") || agent.trust.includes(name);
             let ok = true;
@@ -93,9 +117,10 @@ function createAgents({ chatOnce, root, schedFile, file, defaultModel, getToolDe
               t.status = "running";
             }
             if (!ok) { out = t.unattended ? "Denied: this is an unattended scheduled run and this tool is not on the bot's no-ask list. Do what you can without it and report what you could not do." : "The user denied this tool call."; if (!t.unattended) note(t, "denied", name); }
-            else { try { out = String(await execTool(name, args)); } catch (e) { out = "Error: " + e.message; } note(t, "tool", `${name} ${JSON.stringify(args).slice(0, 200)}`, { name, result: out.slice(0, 1500) }); }
+            else { try { out = String(await execTool(name, args, { by: "bot:" + t.agentName })); } catch (e) { out = "Error: " + e.message; } note(t, "tool", `${name} ${JSON.stringify(args).slice(0, 200)}`, { name, result: out.slice(0, 1500) }); badCalls = 0; }
           }
           msgs.push({ role: "tool", tool_name: name, content: out });
+          if (badCalls >= 4) { t.result = "Stopped: too many malformed or unknown tool calls in a row (this model may be too small for this task)."; t.status = "failed"; note(t, "error", t.result); return; }
         }
       }
       t.result = `Stopped after ${agent.steps} steps without finishing.`; t.status = "failed";
@@ -112,7 +137,7 @@ function createAgents({ chatOnce, root, schedFile, file, defaultModel, getToolDe
     if ([...tasks.values()].filter((t) => t.status === "running" || t.status === "waiting").length >= 3) throw new Error("3 tasks are already running; wait for one to finish or cancel it");
     const model = agent.model || modelOverride || defaultModel();
     if (!model) throw new Error("No model chosen");
-    const t = { id: "t" + (++seq) + Date.now().toString(36), agentName: agent.name, goal, model, status: "running", started: Date.now(), log: [], abort: new AbortController(), pending: null, answer: null, result: "", unattended: !!opts.unattended, via: opts.via || "", onEnd: opts.onEnd };
+    const t = { id: "t" + (++seq) + Date.now().toString(36), agentName: agent.name, goal, model, status: "running", started: Date.now(), log: [], abort: new AbortController(), pending: null, answer: null, result: "", think: !!agent.think, unattended: !!opts.unattended, via: opts.via || "", onEnd: opts.onEnd };
     tasks.set(t.id, t);
     while (tasks.size > 30) { const old = [...tasks.values()].filter((x) => x.ended).sort((a, b) => a.started - b.started)[0]; if (!old) break; tasks.delete(old.id); }
     note(t, "info", `${agent.name} started on ${model}`);
@@ -192,7 +217,7 @@ function createAgents({ chatOnce, root, schedFile, file, defaultModel, getToolDe
   }
   function runSchedNow(id) { const s = loadScheds().find((x) => x.id === id); if (!s) throw new Error("Unknown schedule"); if (!fire(s)) throw new Error("Could not start (still running, bot missing, or too many tasks)"); return true; }
 
-  return { load, save, list, start, answer, cancel, cancelAll, loadScheds, saveScheds, runSchedNow, startScheduler };
+  return { starters: () => STARTERS.map(clean), load, save, list, start, answer, cancel, cancelAll, loadScheds, saveScheds, runSchedNow, startScheduler };
 }
 
 module.exports = { createAgents };

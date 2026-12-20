@@ -36,6 +36,10 @@ Needs: Windows with winget (built into current Windows 11/10), about 10 GB free 
 - MCP servers are programs that run on your PC. Only add ones you trust.
 - Scheduled bots run with nobody watching, so they can only use tools you explicitly marked "No ask".
 
+## Testing with a real model
+
+`node cerberus/tests/eval.js --model qwen3:8b` runs six small file tasks (count, read, create, edit, search, multi-step) through the bot engine against your own Ollama model and prints pass/fail and timing. On an RTX 5060 with qwen3:8b it passes 5 of 6 in about 20-35 seconds per task; the multi-step task that needs arithmetic across files still fails.
+
 ## Build from source
 
 ```powershell

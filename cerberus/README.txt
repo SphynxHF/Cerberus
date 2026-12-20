@@ -35,7 +35,11 @@ Agent     Tick "Agent mode" and the model can use tools inside the workspace
 BOTS      Settings -> "Bot agents": make saved bots, each with its own
           instructions, model, the tools it may use, and which of those it
           may use WITHOUT asking ("No ask"). Pick a bot in the top bar when
-          Agent mode is on. Two starters are included (Researcher, File helper).
+          Agent mode is on. Starters: Researcher (read-only), File helper, and Coder (writes and
+          runs code). "Add starter bots" restores any that are missing.
+          Background runs start with a visible plan, retry malformed tool
+          calls, and stop if a bot loops. "Thinking mode" is off by default
+          for background runs because it is several times slower.
 TASKS     "Tasks" in the top bar: give a bot a goal and it works in the
           background while you do other things. It pauses and waits for you
           on any tool not marked "No ask". Tasks live in memory: closing
@@ -45,6 +49,9 @@ SCHEDULES "Tasks" -> "Scheduled bots": run a bot every N minutes, daily at a
           unattended and only happen while Cerberus is open. A scheduled bot
           can only use tools marked "No ask"; anything else is denied, so
           nothing risky happens while you are away.
+CHANGES   Tasks -> Changes lists every file a chat or bot wrote or edited,
+          with a diff and an Undo button (it asks first if the file has
+          changed since).
 CLOUD     Optional. Settings -> "Cloud models": add Anthropic (Claude) or any
           OpenAI-compatible service (OpenAI, OpenRouter, LM Studio...) with
           your own API key, then pick its models from the model menu. Cloud
