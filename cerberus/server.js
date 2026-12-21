@@ -12,6 +12,7 @@ const { createAgents } = require("./agents");
 const { createCloud, PRESETS } = require("./cloud");
 const { extractDoc, DOC_EXT } = require("./extract");
 const { createUpdater } = require("./updater");
+const { createImageGen } = require("./imagegen");
 
 let CONFIG = {}; // written by install.ps1: { model, embedModel }
 try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8").replace(/^\uFEFF/, "")); } catch {}
@@ -78,7 +79,23 @@ const safe = (p = ".") => {
 const cap = (s, n = 12000) => (s.length > n ? s.slice(0, n) + `\n…[truncated ${s.length - n} chars]` : s);
 const SKIP = new Set(["node_modules", ".git"]);
 
+const imagegen = createImageGen({ file: process.env.IMAGEGEN_FILE || path.join(__dirname, "imagegen.json") });
+async function makeImage(args) {
+  const g = await imagegen.generate(args);
+  const dir = path.join(ROOT, "generated"); await fs.promises.mkdir(dir, { recursive: true });
+  const slug = String(g.prompt).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "image";
+  const rel = "generated/" + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "") + "-" + slug + ".png";
+  await fs.promises.writeFile(path.join(ROOT, rel), g.buffer);
+  return { rel, width: g.width, height: g.height, steps: g.steps, seed: g.seed };
+}
+
 const TOOLS = {
+  generate_image: {
+    approval: false,
+    description: "Generate a new image from a text description using the local image engine (Stable Diffusion via Forge, AUTOMATIC1111 or ComfyUI). Saves a PNG in the generated/ folder and returns its path. Write a detailed prompt: subject, style, lighting, composition. Takes from several seconds to a few minutes.",
+    parameters: { type: "object", properties: { prompt: { type: "string", description: "What the image should show" }, negative_prompt: { type: "string", description: "What to avoid, optional" }, width: { type: "number", description: "Pixels, default from settings, multiple of 8" }, height: { type: "number" }, seed: { type: "number", description: "Repeat a previous result by reusing its seed" } }, required: ["prompt"] },
+    run: async (a) => { const m = await makeImage(a); return `Saved ${m.rel} (${m.width}x${m.height}, ${m.steps} steps, seed ${m.seed}). Tell the user the file path.`; },
+  },
   list_dir: {
     approval: false,
     description: "List files and folders in a directory of the workspace. Paths are relative to the workspace root.",
@@ -353,6 +370,15 @@ http.createServer(async (req, res) => {
     if (url === "/panel/mcp/config" && req.method === "GET") return json(res, 200, { text: mcp.readConfigText() });
     if (url === "/panel/docs/list") return json(res, 200, docStatus());
     if (url === "/panel/update" && req.method === "GET") return json(res, 200, updater.state());
+    if (url === "/panel/imagegen" && req.method === "GET") return json(res, 200, await imagegen.status());
+    if (url === "/panel/file" && req.method === "GET") { // serve a workspace image to the page (needs the token header)
+      const q = new URL(req.url, "http://x").searchParams.get("path") || "";
+      let f; try { f = safe(q); } catch { return json(res, 400, { error: "bad path" }); }
+      const ext = path.extname(f).toLowerCase();
+      if (!IMG_EXT.has(ext)) return json(res, 400, { error: "images only" });
+      try { const d = await fs.promises.readFile(f); res.writeHead(200, { "content-type": { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp" }[ext], "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(d); }
+      catch { return json(res, 404, { error: "not found" }); }
+    }
     if (url === "/panel/vision" && req.method === "GET") { const models = await visionModels(true); return json(res, 200, { models, preferred: pickVision(models), recommended: VISION_RECOMMENDED }); }
     if (req.method !== "POST") return json(res, 405, { error: "POST only" });
     try {
@@ -397,6 +423,7 @@ http.createServer(async (req, res) => {
       if (url === "/panel/update/settings") return json(res, 200, updater.setCheck(body.check));
       if (url === "/panel/update/install") { try { return json(res, 200, await updater.install({ force: !!body.force })); } catch (e) { return json(res, 200, { error: e.message, needsForce: !!e.needsForce }); } }
       if (url === "/panel/update/rollback") { try { return json(res, 200, updater.rollback()); } catch (e) { return json(res, 200, { error: e.message }); } }
+      if (url === "/panel/imagegen/settings") { try { imagegen.save(body); return json(res, 200, await imagegen.status()); } catch (e) { return json(res, 200, { error: e.message }); } }
       if (url === "/panel/providers") return json(res, 200, { providers: cloud.save(body.providers) });
       if (url === "/panel/schedules") return json(res, 200, { schedules: bots.saveScheds(body.schedules) });
       if (url === "/panel/schedules/run") { bots.runSchedNow(body.id); return json(res, 200, { ok: true }); }

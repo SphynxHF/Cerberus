@@ -29,6 +29,9 @@ Needs: Windows with winget (built into current Windows 11/10), about 10 GB free 
 | Tasks | Give a bot a goal and it works in the background, pausing for your approval when needed |
 | Schedules | Run a bot every N minutes, daily, or when files in a folder change. Unattended, so only "no ask" tools work |
 
+## Image generation
+Cerberus doesn't ship an image model. It talks to one you run beside Ollama: **Forge / AUTOMATIC1111** (start with `--api`, default `http://127.0.0.1:7860`) or **ComfyUI** (`http://127.0.0.1:8188`). Point Settings > Image generation at it and press Save and test. Then type `/image a red dragon at dusk` in any chat, or give a bot the `generate_image` tool (the **Artist** starter bot has it). Pictures are saved in `workspace/generated/` and shown in the chat. An 8 GB card handles Stable Diffusion 1.5 and SDXL stills (seconds to a minute or two each); video is not supported. Run `node cerberus/tests/imagegen.test.js` for the tests (mock engines, no GPU).
+
 ## Updates
 Cerberus checks this repo's GitHub releases once a day (and on demand in Settings) and shows a banner when a newer version exists. Nothing installs until you click **Update now**: it downloads `Cerberus.zip`, verifies it against the release's `Cerberus.zip.sha256`, backs up the current code to `previous/`, swaps in the new files and restarts. Your settings, bots, schedules, providers and workspace are never touched, and **Roll back** in Settings restores the previous version. Turn the check off in Settings, or set `CERBERUS_UPDATE_CHECK=0`. Unsigned: the protection is HTTPS plus the checksum, so keep two-factor on the GitHub account that publishes releases. Run `node cerberus/tests/update.test.js` for the end-to-end test.
 

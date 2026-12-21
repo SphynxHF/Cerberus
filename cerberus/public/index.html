@@ -136,6 +136,11 @@
   #attachHint { flex-basis:100%; font-size:12px; color:var(--warn); }
   .atts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; } .atts img { max-height:150px; max-width:260px; border-radius:8px; border:1px solid var(--line); }
   .fchip { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:3px 8px; font-size:12.5px; color:var(--dim); }
+  .genimg { display:block; max-width:min(100%,420px); margin-top:8px; border:1px solid var(--line); border-radius:8px; background:#000; }
+  #imgBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  #imgBox h3 { margin:0; font-size:13px; font-weight:600; letter-spacing:.04em; } #imgBox h3 small { color:var(--dim); font-weight:400; letter-spacing:0; margin-left:8px; }
+  #imgBox .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } #imgBox input[type=number] { width:80px; } #imgBox input[type=text] { flex:1; min-width:180px; }
+  #imgInfo { font-size:12.5px; color:var(--dim); }
   #updBar { display:none; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 16px; background:#2a0d12; border-bottom:1px solid #6b1f2a; font-size:13px; }
   #updBar.on { display:flex; } #updBar b { color:var(--accent2); } #updBar .spacer { flex:1; }
   #updBox { flex-basis:100%; border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
@@ -212,6 +217,20 @@
       <span id="docInfo">not indexed</span>
     </label>
     <label>Passages per question<input id="topk" type="number" min="1" max="10" value="5"></label>
+    <div id="imgBox">
+      <h3>Image generation <small>Needs a local engine next to Ollama: Forge or AUTOMATIC1111 (start with --api) or ComfyUI. Then: /image a red dragon at dusk</small></h3>
+      <div id="imgInfo">Checking…</div>
+      <div class="row">
+        <select id="imgKind"><option value="a1111">Forge / AUTOMATIC1111</option><option value="comfy">ComfyUI</option></select>
+        <input id="imgUrl" type="text" placeholder="http://127.0.0.1:7860" spellcheck="false">
+        <select id="imgCkpt"><option value="">(engine default model)</option></select>
+      </div>
+      <div class="row">
+        <label style="flex-direction:row;align-items:center;gap:6px">Size <input id="imgW" type="number" min="256" max="1536" step="64"> x <input id="imgH" type="number" min="256" max="1536" step="64"></label>
+        <label style="flex-direction:row;align-items:center;gap:6px">Steps <input id="imgSteps" type="number" min="1" max="100"></label>
+        <button id="imgSave" type="button">Save and test</button>
+      </div>
+    </div>
     <div id="updBox">
       <h3>Updates <small>Cerberus checks GitHub for new releases. It only installs one when you click Update</small></h3>
       <div id="updInfo"></div>
@@ -354,14 +373,15 @@ function fillMsg(d, m) {
     }
   }
   else if (m.role === "tool") {
-    const st = m.status === "pending" && !pendingResolve ? "interrupted" : m.status;
+    const st = m.status === "pending" && !pendingResolve && !(m.noModel && genBusy) ? "interrupted" : m.status;
     const cls = st === "ok" ? "ok" : st === "pending" ? "" : "bad";
-    const label = { ok: "done", error: "error", denied: "denied", interrupted: "not run", pending: "waiting for approval" }[st] || st;
+    const label = { ok: "done", error: "error", denied: "denied", interrupted: "not run", pending: m.noModel ? "generating…" : "waiting for approval" }[st] || st;
     b.innerHTML = `<div class="tool"><div class="head">${esc(m.tool_name)}(${esc(fmtArgs(m.args))})</div>` +
       (m.tool_name === "write_file" && m.args?.content != null ? `<pre>${esc(String(m.args.content).slice(0, 4000))}</pre>` : "") +
       (m.tool_name === "edit_file" && m.args?.old_text != null ? `<div class="diff"><span class="del">- ${esc(String(m.args.old_text).slice(0, 3000)).replace(/\n/g, "\n  ")}</span><span class="add">+ ${esc(String(m.args.new_text ?? "").slice(0, 3000)).replace(/\n/g, "\n  ")}</span></div>` : "") +
       (m.content ? `<pre>${esc(m.content)}</pre>` : "") +
       `<div class="state ${cls}">${label}</div></div>`;
+    if (m.tool_name === "generate_image" && m.status === "ok") { const mm = /generated\/[^\s)]+\.png/.exec(m.content || ""); if (mm) showGenerated(b.querySelector(".tool"), mm[0]); }
   } else {
     b.innerHTML = (m.thinking ? `<div class="think">${esc(m.thinking)}</div>` : "") + md(m.content || "") +
       (m.tool_calls?.length ? `<div class="calls">${m.tool_calls.map((t) => `→ ${esc(t.function.name)}(${esc(fmtArgs(t.function.arguments))})`).join("<br>")}</div>` : "") +
@@ -429,6 +449,7 @@ async function streamOnce(c, reply, el, ragCtx) {
     else throw new Error("This chat has an image, but no vision model is installed. Open Settings > Vision and install one (for example gemma3:4b), or choose a cloud model that can see images.");
   }
   for (const m of hist) {
+    if (m.noModel) continue; // /image command and its result are for the user, not the model
     if (m.role === "tool") { if (m.status !== "pending") msgs.push({ role: "tool", tool_name: m.tool_name, content: m.content || "" }); }
     else if (m.role === "assistant") { if (m.content || m.tool_calls?.length) { const o = { role: "assistant", content: m.content || "" }; if (m.tool_calls?.length) o.tool_calls = m.tool_calls; msgs.push(o); } }
     else {
@@ -498,6 +519,8 @@ async function runToolCall(c, call) {
 }
 
 async function send(text, atts = []) {
+  const im = /^\/image\s+([\s\S]+)/i.exec(text.trim());
+  if (im) return imageCommand(im[1].trim());
   const c = active() || (newChat(), active());
   if (!settings.model) { alert("No model selected. Is Ollama running and a model pulled?"); return; }
   const um = { role: "user", content: text };
@@ -715,6 +738,40 @@ async function pullModel(name) {
     if (err) { msg.textContent = " Error: " + err; return; }
   } catch (e) { msg.textContent = " Error: " + e.message; return; }
   await loadVision(); await loadModels(); renderAttach();
+}
+// ---- image generation ----
+let imgSt = null, genBusy = false;
+function renderImg() {
+  if (!imgSt) return; const s = imgSt.settings || {};
+  $("imgKind").value = s.kind; $("imgUrl").value = s.url || ""; $("imgW").value = s.width; $("imgH").value = s.height; $("imgSteps").value = s.steps;
+  const sel = $("imgCkpt"); sel.innerHTML = '<option value="">(engine default model)</option>' + (imgSt.checkpoints || []).map((c) => '<option>' + esc(c) + '</option>').join("");
+  if (s.checkpoint && !(imgSt.checkpoints || []).includes(s.checkpoint)) sel.innerHTML += '<option>' + esc(s.checkpoint) + '</option>'; sel.value = s.checkpoint || "";
+  const remote = !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(s.url || "");
+  $("imgInfo").textContent = imgSt.online ? "Engine online" + (imgSt.checkpoints.length ? ", " + imgSt.checkpoints.length + " model(s)." : ", but it reports no models.") + (remote ? " Warning: this engine is not on this computer, so your prompts leave it." : "") : imgSt.error || "Engine offline.";
+}
+async function loadImg() { try { imgSt = await panelFetch("/panel/imagegen"); } catch { return; } renderImg(); }
+$("imgKind").onchange = () => { $("imgUrl").value = $("imgKind").value === "comfy" ? "http://127.0.0.1:8188" : "http://127.0.0.1:7860"; };
+$("imgSave").onclick = async () => {
+  $("imgInfo").textContent = "Saving…";
+  const j = await panelFetch("/panel/imagegen/settings", { kind: $("imgKind").value, url: $("imgUrl").value, checkpoint: $("imgCkpt").value, width: +$("imgW").value, height: +$("imgH").value, steps: +$("imgSteps").value });
+  if (j.error) { $("imgInfo").textContent = j.error; return; } imgSt = j; renderImg();
+};
+async function showGenerated(box, rel) { // fetch with the token header, show as a blob (the token never goes in a URL)
+  try { const r = await fetch("/panel/file?path=" + encodeURIComponent(rel), { headers: { "x-panel-token": TOKEN } }); if (!r.ok) return; const img = document.createElement("img"); img.className = "genimg"; img.alt = rel; img.src = URL.createObjectURL(await r.blob()); box.appendChild(img); } catch {}
+}
+async function imageCommand(prompt) {
+  const c = active() || (newChat(), active());
+  c.messages.push({ role: "user", content: "/image " + prompt, noModel: true });
+  if (c.title === "New chat") c.title = prompt.slice(0, 40);
+  genBusy = true;
+  const tm = { role: "tool", tool_name: "generate_image", args: { prompt }, content: "Generating… this can take a while on a small GPU.", status: "pending", noModel: true };
+  c.messages.push(tm); save(); render();
+  const el = $("log").lastElementChild;
+  try {
+    const j = await panelFetch("/panel/run", { name: "generate_image", args: { prompt } });
+    if (j.error) { tm.status = "error"; tm.content = "Error: " + j.error; } else { tm.status = "ok"; tm.content = j.result; }
+  } catch (e) { tm.status = "error"; tm.content = "Error: " + e.message; }
+  genBusy = false; save(); render();
 }
 // ---- updates ----
 let upd = null;
@@ -966,7 +1023,7 @@ $("export").onclick = () => {
 };
 
 if (!active()) cur = chats[0]?.id ?? null;
-syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks(); loadVision(); loadUpd(); setTimeout(loadUpd, 25000);
+syncAgent(); syncDocs(); render(); loadTools().then(loadModels); loadDocInfo(); loadMcpConfig(); pollMcp(); loadTools().then(loadAgents); loadProviders(); loadScheds(); syncScType(); pollTasks(); loadVision(); loadImg(); loadUpd(); setTimeout(loadUpd, 25000);
 </script>
 </body>
 </html>
