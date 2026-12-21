@@ -3,9 +3,11 @@
 //   kind "comfy":  ComfyUI                          (default http://127.0.0.1:8188)
 // Settings live in imagegen.json: { kind, url, checkpoint, steps, width, height }
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const { spawn } = require("child_process");
 
-const DEFAULTS = { kind: "a1111", url: "http://127.0.0.1:7860", checkpoint: "", steps: 25, width: 768, height: 768 };
+const DEFAULTS = { kind: "a1111", url: "http://127.0.0.1:7860", checkpoint: "", steps: 25, width: 768, height: 768, launchDir: "" };
 const DEFAULT_URL = { a1111: "http://127.0.0.1:7860", comfy: "http://127.0.0.1:8188" };
 const clamp = (n, lo, hi, d) => { n = Math.round(Number(n)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const snap = (n) => Math.round(n / 8) * 8; // latent sizes must be multiples of 8
@@ -22,7 +24,7 @@ function createImageGen({ file }) {
     n.kind = n.kind === "comfy" ? "comfy" : "a1111";
     n.url = String(n.url || DEFAULT_URL[n.kind]).trim();
     try { const u = new URL(n.url); if (!/^https?:$/.test(u.protocol)) throw 0; } catch { throw new Error("The engine address must look like http://127.0.0.1:7860"); }
-    n.checkpoint = String(n.checkpoint || "");
+    n.checkpoint = String(n.checkpoint || ""); n.launchDir = String(n.launchDir || "").trim();
     n.steps = clamp(n.steps, 1, 100, 25); n.width = snap(clamp(n.width, 256, 1536, 768)); n.height = snap(clamp(n.height, 256, 1536, 768));
     cfg = n; fs.writeFileSync(file, JSON.stringify(cfg, null, 2)); return settings();
   }
@@ -39,7 +41,7 @@ function createImageGen({ file }) {
   }
   // Is the engine reachable, and which models does it have?
   async function status() {
-    const out = { kind: cfg.kind, url: base(), settings: settings(), online: false, checkpoints: [], error: "" };
+    const out = { kind: cfg.kind, url: base(), settings: settings(), online: false, checkpoints: [], error: "", canStart: canStart(), weStarted: !!child };
     try { out.checkpoints = await checkpoints(); out.online = true; }
     catch (e) { out.error = /fetch failed|ECONNREFUSED|timeout|aborted/i.test(String(e.message)) ? `Nothing is answering at ${base()}. Start ${cfg.kind === "comfy" ? "ComfyUI" : "Forge or AUTOMATIC1111 (with the --api flag)"} first.` : String(e.message); }
     return out;
@@ -89,6 +91,36 @@ function createImageGen({ file }) {
     throw new Error("Timed out waiting for ComfyUI (15 minutes)");
   }
 
+  // ---- one-click start for a portable ComfyUI (python_embeded\\python.exe + ComfyUI\\main.py); only ever launches that fixed layout
+  const comfyHome = (d) => { // accept the portable folder, or a folder that contains it
+    for (const c of [d, path.join(d, "ComfyUI_windows_portable")]) if (c && fs.existsSync(path.join(c, "python_embeded", "python.exe")) && fs.existsSync(path.join(c, "ComfyUI", "main.py"))) return c;
+    return null;
+  };
+  const findComfy = () => {
+    const tries = [cfg.launchDir, path.join(os.homedir(), "ComfyUI"), path.join(os.homedir(), "ComfyUI_windows_portable"), path.join(os.homedir(), "Desktop", "ComfyUI_windows_portable")];
+    for (const t of tries) { const h = t && comfyHome(t); if (h) return h; }
+    return null;
+  };
+  let child = null;
+  const canStart = () => cfg.kind === "comfy" && local() && process.platform === "win32" && !!findComfy();
+  async function start() {
+    if (cfg.kind !== "comfy") throw new Error("One-click start is only for ComfyUI. Start Forge or AUTOMATIC1111 yourself (with --api).");
+    if (!local()) throw new Error("The engine address is not on this computer, so Cerberus will not start it.");
+    const home = findComfy(); if (!home) throw new Error("Could not find a portable ComfyUI. Put its folder in the Folder box (the one with python_embeded and ComfyUI inside).");
+    if ((await status()).online) return { started: false, already: true };
+    if (!child) {
+      const port = new URL(base()).port || "8188";
+      child = spawn(path.join(home, "python_embeded", "python.exe"), ["-s", path.join("ComfyUI", "main.py"), "--windows-standalone-build", "--listen", "127.0.0.1", "--port", port], { cwd: home, detached: true, stdio: "ignore", windowsHide: true });
+      child.on("exit", () => { child = null; }); child.on("error", () => { child = null; }); child.unref();
+    }
+    for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 2000)); if ((await status()).online) return { started: true }; if (!child) throw new Error("ComfyUI exited while starting. Open it once with run_nvidia_gpu.bat to see the error."); }
+    throw new Error("ComfyUI did not come up within two minutes.");
+  }
+  function stop() { // only an engine this server started
+    if (!child) throw new Error("Cerberus did not start this engine, so it will not stop it.");
+    try { require("child_process").execSync(`taskkill /F /T /PID ${child.pid}`, { stdio: "ignore" }); } catch {} child = null; return true;
+  }
+
   let busy = false;
   // Returns { buffer, seed, ... } for the caller to save. One job at a time: a GPU renders one image at once.
   async function generate(args) {
@@ -98,14 +130,15 @@ function createImageGen({ file }) {
     if (busy) throw new Error("An image is already being generated. Try again when it finishes.");
     busy = true;
     try {
-      const st = await status();
+      let st = await status();
+      if (!st.online && canStart()) { await start(); st = await status(); } // launch the engine on demand
       if (!st.online) throw new Error(st.error);
       const buffer = cfg.kind === "comfy" ? await genComfy(o) : await genA1111(o);
       if (buffer.length < 8 || buffer.readUInt32BE(0) !== 0x89504e47) throw new Error("The engine did not return a PNG image");
       return Object.assign({ buffer }, o);
     } finally { busy = false; }
   }
-  return { settings, save, status, generate, isBusy: () => busy, local };
+  return { settings, save, status, generate, start, stop, canStart, isBusy: () => busy, local };
 }
 
 module.exports = { createImageGen };

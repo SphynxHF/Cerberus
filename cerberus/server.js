@@ -423,6 +423,8 @@ http.createServer(async (req, res) => {
       if (url === "/panel/update/settings") return json(res, 200, updater.setCheck(body.check));
       if (url === "/panel/update/install") { try { return json(res, 200, await updater.install({ force: !!body.force })); } catch (e) { return json(res, 200, { error: e.message, needsForce: !!e.needsForce }); } }
       if (url === "/panel/update/rollback") { try { return json(res, 200, updater.rollback()); } catch (e) { return json(res, 200, { error: e.message }); } }
+      if (url === "/panel/imagegen/start") { try { const o = await imagegen.start(); return json(res, 200, Object.assign(o, await imagegen.status())); } catch (e) { return json(res, 200, { error: e.message }); } }
+      if (url === "/panel/imagegen/stop") { try { imagegen.stop(); return json(res, 200, await imagegen.status()); } catch (e) { return json(res, 200, { error: e.message }); } }
       if (url === "/panel/imagegen/settings") { try { imagegen.save(body); return json(res, 200, await imagegen.status()); } catch (e) { return json(res, 200, { error: e.message }); } }
       if (url === "/panel/providers") return json(res, 200, { providers: cloud.save(body.providers) });
       if (url === "/panel/schedules") return json(res, 200, { schedules: bots.saveScheds(body.schedules) });
