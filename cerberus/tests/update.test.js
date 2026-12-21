@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0; const T = async (name, fn) => { try { await fn(); console.log("PASS", name); pass++; } catch (e) { console.log("FAIL", name, "-", e.message); process.exitCode = 1; } };
 
 // ---- the installed copy (version 1.0.0) with user data that must survive
-for (const f of ["server.js", "mcp.js", "agents.js", "cloud.js", "extract.js", "updater.js"]) fs.copyFileSync(path.join(SRC, f), path.join(inst, f));
+for (const f of ["server.js", "mcp.js", "agents.js", "cloud.js", "extract.js", "updater.js", "imagegen.js"]) fs.copyFileSync(path.join(SRC, f), path.join(inst, f));
 fs.cpSync(path.join(SRC, "public"), path.join(inst, "public"), { recursive: true });
 fs.writeFileSync(path.join(inst, "version.txt"), "1.0.0\n");
 fs.writeFileSync(path.join(inst, "config.json"), '{"model":"keep-me"}');
@@ -26,7 +26,7 @@ const entries = (extra = {}) => Object.assign({
   "Cerberus\\server.js": fs.readFileSync(path.join(SRC, "server.js")),
   "Cerberus\\mcp.js": fs.readFileSync(path.join(SRC, "mcp.js")), "Cerberus\\agents.js": fs.readFileSync(path.join(SRC, "agents.js")),
   "Cerberus\\cloud.js": fs.readFileSync(path.join(SRC, "cloud.js")), "Cerberus\\extract.js": fs.readFileSync(path.join(SRC, "extract.js")),
-  "Cerberus\\updater.js": fs.readFileSync(path.join(SRC, "updater.js")),
+  "Cerberus\\updater.js": fs.readFileSync(path.join(SRC, "updater.js")), "Cerberus\\imagegen.js": fs.readFileSync(path.join(SRC, "imagegen.js")),
   "Cerberus\\public\\index.html": Buffer.from(fs.readFileSync(path.join(SRC, "public", "index.html"), "utf8") + "\n<!-- NEW-9.9.9 -->"),
   "Cerberus\\brandnew.txt": Buffer.from("added in 9.9.9"),
   "Cerberus\\workspace\\docs\\welcome.md": Buffer.from("OVERWRITTEN BY UPDATE"),
